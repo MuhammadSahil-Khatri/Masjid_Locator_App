@@ -3,64 +3,90 @@ import { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { AppNotification, NotificationType } from '../types/notifications';
 import { onlineManager } from '@tanstack/react-query';
+import { pushNotificationService } from './pushNotificationService';
 
 const STORAGE_KEYS = {
   NOTIFICATIONS: '@masjid_notifications_list_v1',
   LAST_SYNC: '@masjid_notifications_last_sync_v1',
-  BOOTSTRAP_DONE: '@masjid_notifications_bootstrap_done_v1',
 };
 
 const MAX_HISTORY_LIMIT = 100;
 const SEVENTY_TWO_HOURS_MS = 72 * 60 * 60 * 1000; // 72 hours
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
 class NotificationService {
   private realtimeChannel: RealtimeChannel | null = null;
   private isSyncing = false;
+  private syncPending = false;
 
   /**
-   * Enforces retention and expiration requirements:
-   * 1. In-app notifications remain available for 72 hours (local check).
-   * 2. Expired notifications disappear from the in-app list.
-   * 3. Retain unread notifications until read (within valid 72-hour window).
-   * 4. Remove read notifications older than 30 days.
-   * 5. Cap local history at 100 records (retaining all unread, dropping oldest read).
+   * Strict eligibility check for notifications:
+   * 1. Requires valid installationCreatedAt and createdAt
+   * 2. created_at must be >= installation_created_at (strictly rejects historical records created before installation)
+   * 3. created_at must be within 72 hours of now (automatically pruned after 72 hours)
+   * 4. If expires_at is present, it must be > now
+   * Fails closed (returns false) if any parameter is missing or invalid.
    */
-  public applyRetentionRules(notifications: AppNotification[]): AppNotification[] {
+  public isNotificationEligible(
+    notification: {
+      createdAt?: string;
+      expiresAt?: string;
+      created_at?: string;
+      expires_at?: string;
+    },
+    installationCreatedAt: string | null
+  ): boolean {
+    if (!installationCreatedAt) return false;
+
+    const createdAtStr = notification.createdAt || notification.created_at;
+    if (!createdAtStr) return false;
+
+    const installTime = new Date(installationCreatedAt).getTime();
+    const createdTime = new Date(createdAtStr).getTime();
     const now = Date.now();
-    const readCutoffDate = now - THIRTY_DAYS_MS;
 
-    // Filter out expired notifications locally (72 hours or explicit expiresAt)
-    const valid = notifications.filter((item) => {
-      // 1. Check explicit expiresAt timestamp if present
-      if (item.expiresAt) {
-        const expTime = new Date(item.expiresAt).getTime();
-        if (!isNaN(expTime) && expTime <= now) {
-          return false;
-        }
-      }
+    if (isNaN(installTime) || isNaN(createdTime)) {
+      return false;
+    }
 
-      // 2. Check 72-hour window from createdAt
-      const createdTime = new Date(item.createdAt).getTime();
-      if (!isNaN(createdTime) && now - createdTime > SEVENTY_TWO_HOURS_MS) {
-        return false;
-      }
+    // 1. Strict installation boundary: reject anything created prior to this installation
+    if (createdTime < installTime) return false;
 
-      // 3. Filter out read notifications older than 30 days
-      if (item.isRead) {
-        const readTime = new Date(item.readAt || item.createdAt).getTime();
-        if (!isNaN(readTime) && readTime < readCutoffDate) {
-          return false;
-        }
-      }
+    // 2. Strict 72-hour window: delete automatically after 72 hours from created_at
+    if (now - createdTime > SEVENTY_TWO_HOURS_MS) return false;
 
-      return true;
-    });
+    // 3. Authoritative expiration check (if explicit expires_at exists)
+    const expiresAtStr = notification.expiresAt || notification.expires_at;
+    if (expiresAtStr) {
+      const expiresTime = new Date(expiresAtStr).getTime();
+      if (!isNaN(expiresTime) && expiresTime <= now) return false;
+    }
+
+    return true;
+  }
+
+  /**
+   * Enforces retention, installation boundary, and 100-record cap:
+   * 1. Fails closed (returns empty array) if installationCreatedAt is unavailable.
+   * 2. Filters strictly eligible items via isNotificationEligible.
+   * 3. Sorts newest first.
+   * 4. Caps history at 100 records: if unread >= 100, retains newest 100 unread records;
+   *    otherwise keeps all unread and fills the remainder with newest read records.
+   */
+  public applyRetentionRules(
+    notifications: AppNotification[],
+    installationCreatedAt: string | null
+  ): AppNotification[] {
+    if (!installationCreatedAt) return [];
+
+    // Filter strictly eligible notifications
+    const valid = notifications.filter((item) =>
+      this.isNotificationEligible(item, installationCreatedAt)
+    );
 
     // Sort newest first
     valid.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-    // Cap at 100 records
+    // Strict 100-record limit
     if (valid.length <= MAX_HISTORY_LIMIT) {
       return valid;
     }
@@ -68,8 +94,13 @@ class NotificationService {
     const unreadItems = valid.filter((n) => !n.isRead);
     const readItems = valid.filter((n) => n.isRead);
 
+    // If unread records exceed 100, keep only the 100 newest unread records
+    if (unreadItems.length >= MAX_HISTORY_LIMIT) {
+      return unreadItems.slice(0, MAX_HISTORY_LIMIT);
+    }
+
     // Keep all unread items, fill remainder up to 100 with newest read items
-    const maxReadToKeep = Math.max(0, MAX_HISTORY_LIMIT - unreadItems.length);
+    const maxReadToKeep = MAX_HISTORY_LIMIT - unreadItems.length;
     const retainedReadItems = readItems.slice(0, maxReadToKeep);
 
     const result = [...unreadItems, ...retainedReadItems];
@@ -78,14 +109,19 @@ class NotificationService {
   }
 
   /**
-   * Load persisted notifications from AsyncStorage with retention/expiration rules applied
+   * Load persisted notifications from AsyncStorage with retention/eligibility rules applied
    */
   public async loadStoredNotifications(): Promise<AppNotification[]> {
     try {
+      const installationCreatedAt = await pushNotificationService.getInstallationCreatedAt();
+      if (!installationCreatedAt) {
+        return []; // Fail closed until registered
+      }
+
       const raw = await AsyncStorage.getItem(STORAGE_KEYS.NOTIFICATIONS);
       if (!raw) return [];
       const parsed: AppNotification[] = JSON.parse(raw);
-      return Array.isArray(parsed) ? this.applyRetentionRules(parsed) : [];
+      return Array.isArray(parsed) ? this.applyRetentionRules(parsed, installationCreatedAt) : [];
     } catch (err) {
       console.warn('[NotificationService] Failed to load stored notifications:', err);
       return [];
@@ -97,24 +133,17 @@ class NotificationService {
    */
   public async saveStoredNotifications(notifications: AppNotification[]): Promise<AppNotification[]> {
     try {
-      const cleaned = this.applyRetentionRules(notifications);
+      const installationCreatedAt = await pushNotificationService.getInstallationCreatedAt();
+      if (!installationCreatedAt) {
+        return []; // Fail closed
+      }
+
+      const cleaned = this.applyRetentionRules(notifications, installationCreatedAt);
       await AsyncStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(cleaned));
       return cleaned;
     } catch (err) {
       console.warn('[NotificationService] Failed to save notifications:', err);
       return notifications;
-    }
-  }
-
-  /**
-   * Check whether first-time installation bootstrap has been completed
-   */
-  public async isBootstrapDone(): Promise<boolean> {
-    try {
-      const done = await AsyncStorage.getItem(STORAGE_KEYS.BOOTSTRAP_DONE);
-      return done === 'true';
-    } catch {
-      return false;
     }
   }
 
@@ -168,14 +197,14 @@ class NotificationService {
   /**
    * Core synchronization function with Supabase `notifications` table:
    * - Supabase `public.notifications` is the source of truth for notification existence
-   * - Queries active notifications where `expires_at > now()`
+   * - Requires valid installation_created_at; fails closed if registration is pending
+   * - Queries active notifications: `expires_at > now()` AND `created_at >= installation_created_at`
    * - Preserves existing composite keys `${type}:${recordId}` and local read/unread state
-   * - Removes notifications that no longer exist on the server (e.g. deleted or expired)
-   * - First install (bootstrap): marks initial items as read
-   * - Subsequent syncs: new items are marked unread
+   * - Enforces atomic concurrency locking and queues subsequent sync requests if called during an active sync
    */
   public async sync(): Promise<AppNotification[]> {
     if (this.isSyncing) {
+      this.syncPending = true;
       return this.loadStoredNotifications();
     }
 
@@ -185,18 +214,25 @@ class NotificationService {
 
     this.isSyncing = true;
     try {
-      const isBootstrap = !(await this.isBootstrapDone());
+      const installationCreatedAt = await pushNotificationService.getInstallationCreatedAt();
+      if (!installationCreatedAt) {
+        console.warn(
+          '[NotificationService] Sync skipped: device registration pending (no installation_created_at).'
+        );
+        return [];
+      }
+
       const currentList = await this.loadStoredNotifications();
       const existingMap = new Map<string, AppNotification>();
       currentList.forEach((n) => existingMap.set(n.id, n));
 
       const nowIso = new Date().toISOString();
 
-      // Query active server notifications
+      // Query active server notifications created at or after this device's installation
       const { data: serverNotifications, error } = await supabase
         .from('notifications')
         .select('id, type, record_id, title, body, created_at, expires_at')
-        .gt('expires_at', nowIso)
+        .gte('created_at', installationCreatedAt)
         .order('created_at', { ascending: false });
 
       if (error) {
@@ -204,17 +240,21 @@ class NotificationService {
         return currentList;
       }
 
-      const syncTimestamp = new Date().toISOString();
       const reconciledList: AppNotification[] = [];
 
       if (serverNotifications && serverNotifications.length > 0) {
         for (const row of serverNotifications) {
+          // Double-check eligibility (within 72h, created after installation, not expired)
+          if (!this.isNotificationEligible(row, installationCreatedAt)) {
+            continue;
+          }
+
           const type = row.type as NotificationType;
           const compositeId = `${type}:${row.record_id}`;
           const existing = existingMap.get(compositeId);
 
           if (existing) {
-            // Preserve local read state, update title/body/expiresAt
+            // Preserve local read state and readAt timestamp
             reconciledList.push({
               ...existing,
               title: row.title || (type === 'hadith' ? 'Hadith' : 'Announcement'),
@@ -223,7 +263,7 @@ class NotificationService {
               serverNotificationId: row.id,
             });
           } else {
-            // New record from server
+            // New record created at/after this installation
             reconciledList.push({
               id: compositeId,
               recordId: row.record_id,
@@ -233,36 +273,35 @@ class NotificationService {
               createdAt: row.created_at,
               expiresAt: row.expires_at,
               serverNotificationId: row.id,
-              // Initial sync records are marked as read; subsequent new records are unread
-              isRead: isBootstrap,
-              readAt: isBootstrap ? syncTimestamp : undefined,
+              isRead: false,
             });
           }
         }
       }
 
-      // Reconciled list contains only active notifications that currently exist on server
+      // Reconciled list contains only active notifications that exist on server and match eligibility
       const saved = await this.saveStoredNotifications(reconciledList);
-
-      await AsyncStorage.setItem(STORAGE_KEYS.LAST_SYNC, syncTimestamp);
-      if (isBootstrap) {
-        await AsyncStorage.setItem(STORAGE_KEYS.BOOTSTRAP_DONE, 'true');
-      }
-
+      await AsyncStorage.setItem(STORAGE_KEYS.LAST_SYNC, nowIso);
       return saved;
     } catch (err) {
       console.warn('[NotificationService] Sync failed:', err);
       return this.loadStoredNotifications();
     } finally {
       this.isSyncing = false;
+      if (this.syncPending) {
+        this.syncPending = false;
+        setTimeout(() => {
+          this.sync().catch((err) => console.warn('[NotificationService] Queued sync error:', err));
+        }, 0);
+      }
     }
   }
 
   /**
    * Subscribe to Supabase Realtime changes on `public.notifications`:
-   * - INSERT: Add the new notification to the local list (deduplicating using existing identifiers)
-   * - DELETE: Remove the corresponding notification
-   * - Reconnection: Resynchronize from server
+   * - INSERT: Add new notification to local list only if eligible, deduplicating using identifiers
+   * - DELETE: Remove corresponding notification
+   * - SUBSCRIBED: Triggers sync after channel confirmation to eliminate the subscription race
    */
   public subscribeRealtime(
     onNotificationAdded: (item: AppNotification) => void,
@@ -285,8 +324,16 @@ class NotificationService {
         const item = payload.new as any;
         if (!item || !item.type || !item.record_id) return;
 
-        // Check expiration locally
-        if (item.expires_at && new Date(item.expires_at).getTime() <= Date.now()) return;
+        const installationCreatedAt = await pushNotificationService.getInstallationCreatedAt();
+        if (!installationCreatedAt) {
+          console.log('[NotificationService] Realtime INSERT ignored: installation_created_at not yet established.');
+          return;
+        }
+
+        if (!this.isNotificationEligible(item, installationCreatedAt)) {
+          console.log('[NotificationService] Realtime INSERT ignored: not eligible.', item);
+          return;
+        }
 
         const type = item.type as NotificationType;
         const compositeId = `${type}:${item.record_id}`;
@@ -308,7 +355,7 @@ class NotificationService {
           isRead: false,
         };
 
-        const updated = await this.saveStoredNotifications([newNotification, ...existing]);
+        await this.saveStoredNotifications([newNotification, ...existing]);
         onNotificationAdded(newNotification);
       }
     );
@@ -339,10 +386,11 @@ class NotificationService {
       }
     );
 
-    // 3. Catch-up sync on subscription connection
+    // 3. Catch-up sync only after channel is confirmed SUBSCRIBED
     channel.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
-        this.sync();
+        console.log('[NotificationService] Realtime channel SUBSCRIBED, initiating sync.');
+        this.sync().catch((err) => console.warn('[NotificationService] Subscription catch-up sync error:', err));
       }
     });
 

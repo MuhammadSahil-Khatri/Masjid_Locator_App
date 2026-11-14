@@ -137,7 +137,9 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
           ) {
             return prev;
           }
-          return notificationService.applyRetentionRules([newNotif, ...prev]);
+          const combined = [newNotif, ...prev];
+          combined.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          return combined.slice(0, 100);
         });
       },
       (removedInfo) => {
@@ -169,9 +171,12 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // 2. Background handling: AppState listener (returning from background)
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextAppState) => {
+    const subscription = AppState.addEventListener('change', async (nextAppState) => {
       if (appStateRef.current.match(/inactive|background/) && nextAppState === 'active') {
-        // App has come to the foreground, perform sync
+        const createdAt = await pushNotificationService.getInstallationCreatedAt();
+        if (!createdAt) {
+          await pushNotificationService.retryRegistrationIfPending();
+        }
         sync();
       }
       appStateRef.current = nextAppState;
@@ -184,8 +189,12 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // 3. Reconnection handling: TanStack onlineManager
   useEffect(() => {
-    const unsubscribe = onlineManager.subscribe((isOnline) => {
+    const unsubscribe = onlineManager.subscribe(async (isOnline) => {
       if (isOnline) {
+        const createdAt = await pushNotificationService.getInstallationCreatedAt();
+        if (!createdAt) {
+          await pushNotificationService.retryRegistrationIfPending();
+        }
         sync();
       }
     });

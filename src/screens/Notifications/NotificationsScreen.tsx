@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   StyleSheet,
@@ -7,13 +7,13 @@ import {
   RefreshControl,
   Platform,
   AppState,
+  Image,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { Bell, BookOpen, Megaphone, CheckCheck } from 'lucide-react-native';
 import { Text } from '../../components/ui/Text';
 import { colors } from '../../theme';
-import { typography } from '../../theme/typography';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { useApp } from '../../context/AppContext';
 import { useNotifications } from '../../context/NotificationContext';
@@ -27,7 +27,61 @@ const BackArrowIcon = ({ color = '#1D3B6D', size = 14 }: { color?: string; size?
   </Svg>
 );
 
-function formatRelativeTime(dateString: string, isRtl: boolean): string {
+interface NotificationSection {
+  title: string;
+  data: AppNotification[];
+}
+
+function groupNotificationsByDate(
+  notifications: AppNotification[],
+  isRtl: boolean
+): NotificationSection[] {
+  const sectionsMap = new Map<string, AppNotification[]>();
+  const order: string[] = [];
+
+  const now = new Date();
+  const recent = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  for (const item of notifications) {
+    const itemDate = new Date(item.createdAt);
+    let title: string;
+
+    if (isNaN(itemDate.getTime())) {
+      title = isRtl ? 'دیگر' : 'Earlier';
+    } else {
+      const itemCalendarDay = new Date(itemDate.getFullYear(), itemDate.getMonth(), itemDate.getDate());
+      const diffTime = recent.getTime() - itemCalendarDay.getTime();
+      const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+
+      if (diffDays === 0) {
+        title = isRtl ? 'آج' : 'Recent';
+      } else if (diffDays === 1) {
+        title = isRtl ? 'کل' : 'Yesterday';
+      } else {
+        if (isRtl) {
+          const weekdaysUr = ['اتوار', 'پیر', 'منگل', 'بدھ', 'جمعرات', 'جمعہ', 'ہفتہ'];
+          title = weekdaysUr[itemDate.getDay()];
+        } else {
+          const weekdaysEn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+          title = weekdaysEn[itemDate.getDay()];
+        }
+      }
+    }
+
+    if (!sectionsMap.has(title)) {
+      sectionsMap.set(title, []);
+      order.push(title);
+    }
+    sectionsMap.get(title)!.push(item);
+  }
+
+  return order.map((title) => ({
+    title,
+    data: sectionsMap.get(title)!,
+  }));
+}
+
+function formatItemTime(dateString: string, isRtl: boolean): string {
   try {
     const now = Date.now();
     const time = new Date(dateString).getTime();
@@ -45,19 +99,13 @@ function formatRelativeTime(dateString: string, isRtl: boolean): string {
     if (diffHours < 24) {
       return isRtl ? `${diffHours} گھنٹے پہلے` : `${diffHours}h ago`;
     }
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays === 1) {
-      return isRtl ? 'کل' : 'Yesterday';
-    }
-    if (diffDays < 7) {
-      return isRtl ? `${diffDays} دن پہلے` : `${diffDays}d ago`;
-    }
 
     const d = new Date(dateString);
-    const day = String(d.getDate()).padStart(2, '0');
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const year = d.getFullYear();
-    return `${day}/${month}/${year}`;
+    let hours = d.getHours();
+    const minutes = String(d.getMinutes()).padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    hours = hours % 12 || 12;
+    return `${hours}:${minutes} ${ampm}`;
   } catch {
     return '';
   }
@@ -120,12 +168,10 @@ export const NotificationsScreen: React.FC = () => {
   };
 
   const handleNotificationPress = async (item: AppNotification) => {
-    // Mark as read immediately
     if (!item.isRead) {
       await markAsRead(item.id);
     }
 
-    // Navigate to dedicated detail screen using original record UUID
     if (item.type === 'announcement') {
       navigate('AnnouncementDetail', { id: item.recordId });
     } else if (item.type === 'hadith') {
@@ -133,14 +179,25 @@ export const NotificationsScreen: React.FC = () => {
     }
   };
 
+  const groupedSections = useMemo(
+    () => groupNotificationsByDate(notifications, isRtl),
+    [notifications, isRtl]
+  );
+
   return (
-    <View style={[styles.rootContainer, { paddingTop: insets.top }]}>
-      {/* ── Top Header Bar ── */}
-      <View style={styles.headerWrapper}>
-        <View style={[styles.headerRow, isRtl && { flexDirection: 'row-reverse' }]}>
-          {/* Back button */}
+    <View style={styles.rootContainer}>
+      {/* Decorative Islamic Background Pattern */}
+      <Image
+        source={require('../../../assets/background_image_vertical.png')}
+        style={styles.backgroundImage}
+        resizeMode="stretch"
+      />
+
+      {/* ── Floating Pill Header ── */}
+      <View style={[styles.headerWrapper, { paddingTop: Math.max(insets.top - 20, 16) }]}>
+        <View style={[styles.pillContainer, isRtl && styles.pillContainerRtl]}>
           <TouchableOpacity
-            style={styles.backBtn}
+            style={styles.pillActionBtn}
             onPress={goBack}
             activeOpacity={0.7}
             accessibilityLabel="Go back"
@@ -150,172 +207,195 @@ export const NotificationsScreen: React.FC = () => {
             </View>
           </TouchableOpacity>
 
-          {/* Screen Title */}
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {isRtl ? 'اطلاعات' : 'Notifications'}
+          <Text style={styles.pillTitle} numberOfLines={1}>
+            {isRtl ? 'اطلاعات' : 'Notification'}
           </Text>
 
-          {/* Mark All Read Action */}
-          {unreadCount > 0 ? (
-            <TouchableOpacity
-              style={styles.markAllBtn}
-              onPress={markAllAsRead}
-              activeOpacity={0.7}
-              accessibilityLabel="Mark all as read"
-            >
-              <CheckCheck size={16} color={colors.primary} />
-              <Text style={styles.markAllText}>
-                {isRtl ? 'سب پڑھیں' : 'Mark all'}
-              </Text>
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.actionPlaceholder} />
-          )}
+          <View style={styles.pillActionPlaceholder} />
         </View>
       </View>
 
-      {/* ── Notification List ── */}
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: insets.bottom + 30 },
-          notifications.length === 0 && styles.emptyScrollContent,
-        ]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={sync}
-            tintColor={colors.primary}
-            colors={[colors.primary]}
-          />
-        }
-      >
-        {permissionGranted === false && (
-          <TouchableOpacity
-            style={[styles.permissionBanner, isRtl && styles.permissionBannerRtl]}
-            activeOpacity={0.8}
-            onPress={handleBannerPress}
-          >
-            <View style={styles.permissionBannerIcon}>
-              <Bell size={18} color="#D97706" />
-            </View>
-            <View style={[styles.permissionBannerTextWrapper, isRtl && { alignItems: 'flex-end' }]}>
-              <Text style={styles.permissionBannerTitle}>
-                {isRtl ? 'اطلاعات بند ہیں' : 'Notifications are turned off'}
-              </Text>
-              <Text style={styles.permissionBannerSubtitle}>
-                {isRtl
-                  ? 'اعلانات اور احادیث حاصل کرنے کے لیے ٹیپ کریں'
-                  : 'Tap to enable notifications for announcements'}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        )}
-
-        {notifications.length === 0 ? (
-          <EmptyState
-            icon={<Bell size={36} color={colors.primary} />}
-            title={isRtl ? 'کوئی اطلاع نہیں' : 'No Notifications'}
-            description={
-              isRtl
-                ? 'ابھی تک کوئی نئی اطلاع موصول نہیں ہوئی ہے۔ اعلانات اور احادیث یہاں ظاہر ہوں گے۔'
-                : 'You have no notifications right now. New announcements and Hadith updates will appear here.'
-            }
-          />
-        ) : (
-          notifications.map((item) => {
-            const isAnnouncement = item.type === 'announcement';
-            const timeAgo = formatRelativeTime(item.createdAt, isRtl);
-
-            return (
+      {/* ── Main White Container Sheet ── */}
+      <View style={[styles.mainContainer, { paddingBottom: insets.bottom }]}>
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={[
+            styles.scrollContent,
+            notifications.length === 0 && styles.emptyScrollContent,
+          ]}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={sync}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          }
+        >
+          {/* Mark All Read row inside the white section */}
+          {unreadCount > 0 && (
+            <View style={[styles.markAllRow, isRtl && styles.markAllRowRtl]}>
               <TouchableOpacity
-                key={item.id}
-                style={[
-                  styles.notificationCard,
-                  !item.isRead && styles.unreadCard,
-                  isRtl && styles.cardRtl,
-                ]}
-                onPress={() => handleNotificationPress(item)}
-                activeOpacity={0.8}
+                style={styles.markAllBtn}
+                onPress={markAllAsRead}
+                activeOpacity={0.7}
+                accessibilityLabel="Mark all as read"
               >
-                {/* Content Icon & Badge */}
-                <View style={[styles.iconWrapper, isAnnouncement ? styles.announcementIconBg : styles.hadithIconBg]}>
-                  {isAnnouncement ? (
-                    <Megaphone size={18} color={colors.primary} />
-                  ) : (
-                    <BookOpen size={18} color="#D97706" />
-                  )}
-                </View>
+                <CheckCheck size={14} color={colors.primary} />
+                <Text style={styles.markAllText}>
+                  {isRtl ? 'سب پڑھیں' : 'Mark all as read'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
-                {/* Text Content */}
-                <View style={[styles.textContent, isRtl && { alignItems: 'flex-end' }]}>
-                  {/* Category / Type & Time row */}
-                  <View style={[styles.metaRow, isRtl && { flexDirection: 'row-reverse' }]}>
-                    <View
+          {/* Permission Banner if notifications are disabled */}
+          {permissionGranted === false && (
+            <TouchableOpacity
+              style={[styles.permissionBanner, isRtl && styles.permissionBannerRtl]}
+              activeOpacity={0.8}
+              onPress={handleBannerPress}
+            >
+              <View style={styles.permissionBannerIcon}>
+                <Bell size={18} color="#D97706" />
+              </View>
+              <View style={[styles.permissionBannerTextWrapper, isRtl && { alignItems: 'flex-end' }]}>
+                <Text style={styles.permissionBannerTitle}>
+                  {isRtl ? 'اطلاعات بند ہیں' : 'Notifications are turned off'}
+                </Text>
+                <Text style={styles.permissionBannerSubtitle}>
+                  {isRtl
+                    ? 'اعلانات اور احادیث حاصل کرنے کے لیے ٹیپ کریں'
+                    : 'Tap to enable notifications for announcements'}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          )}
+
+          {/* Empty State */}
+          {notifications.length === 0 ? (
+            <EmptyState
+              icon={<Bell size={36} color={colors.primary} />}
+              title={isRtl ? 'کوئی اطلاع نہیں' : 'No Notifications'}
+              description={
+                isRtl
+                  ? 'ابھی تک کوئی نئی اطلاع موصول نہیں ہوئی ہے۔ اعلانات اور احادیث یہاں ظاہر ہوں گے۔'
+                  : 'You have no notifications right now. New announcements and Hadith updates will appear here.'
+              }
+            />
+          ) : (
+            /* Grouped Sections: Recent, Yesterday, Day Name */
+            groupedSections.map((section) => (
+              <View key={section.title} style={styles.sectionWrapper}>
+                <Text
+                  style={[
+                    styles.sectionHeaderTitle,
+                    isRtl && { textAlign: 'right' },
+                  ]}
+                >
+                  {section.title}
+                </Text>
+
+                {section.data.map((item) => {
+                  const isAnnouncement = item.type === 'announcement';
+                  const timeText = formatItemTime(item.createdAt, isRtl);
+
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
                       style={[
-                        styles.typeBadge,
-                        isAnnouncement ? styles.announcementBadge : styles.hadithBadge,
+                        styles.notificationCard,
+                        !item.isRead && styles.unreadCard,
+                        isRtl && styles.cardRtl,
                       ]}
+                      onPress={() => handleNotificationPress(item)}
+                      activeOpacity={0.8}
                     >
-                      <Text
+                      {/* Content Icon Circle */}
+                      <View
                         style={[
-                          styles.typeBadgeText,
-                          isAnnouncement ? styles.announcementBadgeText : styles.hadithBadgeText,
+                          styles.iconWrapper,
+                          isAnnouncement ? styles.announcementIconBg : styles.hadithIconBg,
                         ]}
                       >
-                        {isAnnouncement
-                          ? isRtl
-                            ? item.categoryName || 'اعلان'
-                            : item.categoryName || 'Announcement'
-                          : isRtl
-                          ? 'حدیث'
-                          : 'Hadith'}
-                      </Text>
-                    </View>
+                        {isAnnouncement ? (
+                          <Megaphone size={22} color="#1D3B6D" />
+                        ) : (
+                          <BookOpen size={22} color="#1D3B6D" />
+                        )}
+                      </View>
 
-                    <Text style={styles.timeText}>{timeAgo}</Text>
-                  </View>
+                      {/* Content Details */}
+                      <View style={[styles.textContent, isRtl && { alignItems: 'flex-end' }]}>
+                        {/* Type Badge & Time Row */}
+                        <View style={[styles.metaRow, isRtl && { flexDirection: 'row-reverse' }]}>
+                          <View
+                            style={[
+                              styles.typeBadge,
+                              isAnnouncement ? styles.announcementBadge : styles.hadithBadge,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.typeBadgeText,
+                                isAnnouncement ? styles.announcementBadgeText : styles.hadithBadgeText,
+                              ]}
+                            >
+                              {isAnnouncement
+                                ? isRtl
+                                  ? item.categoryName || 'اعلان'
+                                  : item.categoryName || 'Announcement'
+                                : isRtl
+                                  ? 'حدیث'
+                                  : 'Hadith'}
+                            </Text>
+                          </View>
 
-                  {/* Title */}
-                  <Text
-                    style={[
-                      styles.cardTitle,
-                      !item.isRead && styles.unreadTitleText,
-                      isRtl && { textAlign: 'right' },
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {item.title}
-                  </Text>
+                          <Text style={styles.timeText}>{timeText}</Text>
+                        </View>
 
-                  {/* Description preview */}
-                  <Text
-                    style={[
-                      styles.cardDescription,
-                      isRtl && { textAlign: 'right' },
-                    ]}
-                    numberOfLines={2}
-                  >
-                    {item.description}
-                  </Text>
+                        {/* Title */}
+                        <Text
+                          style={[
+                            styles.cardTitle,
+                            !item.isRead && styles.unreadTitleText,
+                            isRtl && { textAlign: 'right' },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {item.title}
+                        </Text>
 
-                  {/* Mosque name footer if available */}
-                  {item.mosqueName ? (
-                    <Text style={[styles.mosqueNameText, isRtl && { textAlign: 'right' }]}>
-                      📍 {item.mosqueName}
-                    </Text>
-                  ) : null}
-                </View>
+                        {/* Description Preview */}
+                        <Text
+                          style={[
+                            styles.cardDescription,
+                            isRtl && { textAlign: 'right' },
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {item.description}
+                        </Text>
 
-                {/* Unread dot indicator on the card */}
-                {!item.isRead && <View style={styles.cardUnreadDot} />}
-              </TouchableOpacity>
-            );
-          })
-        )}
-      </ScrollView>
+                        {/* Mosque Name if available */}
+                        {item.mosqueName ? (
+                          <Text style={[styles.mosqueNameText, isRtl && { textAlign: 'right' }]}>
+                            📍 {item.mosqueName}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      {/* Unread Accent Dot */}
+                      {!item.isRead && <View style={styles.cardUnreadDot} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ))
+          )}
+        </ScrollView>
+      </View>
     </View>
   );
 };
@@ -323,39 +403,112 @@ export const NotificationsScreen: React.FC = () => {
 const styles = StyleSheet.create({
   rootContainer: {
     flex: 1,
-    backgroundColor: '#FAFEFF',
+    backgroundColor: '#004D61',
   },
+  backgroundImage: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
+  },
+
+  // ── Floating Pill Header ──
   headerWrapper: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(3, 190, 205, 0.2)',
-    backgroundColor: '#FFFFFF',
+    paddingBottom: 10,
   },
-  headerRow: {
+  pillContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    marginHorizontal: 50,
+    height: 48,
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    marginTop: 8,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.12,
+        shadowRadius: 6,
+      },
+      android: {
+        elevation: 4,
+      },
+      default: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.12,
+        shadowRadius: 6,
+      },
+    }),
   },
-  backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F0F8FA',
-    justifyContent: 'center',
+  pillContainerRtl: {
+    flexDirection: 'row-reverse',
+  },
+  pillActionBtn: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  headerTitle: {
-    fontSize: 18,
+  pillActionPlaceholder: {
+    width: 32,
+    height: 32,
+  },
+  pillTitle: {
+    fontSize: 16,
     fontWeight: '700',
     color: '#1D3B6D',
+    textAlign: 'center',
     letterSpacing: 0.2,
+    flex: 1,
+  },
+
+  // ── Main White Container Sheet ──
+  mainContainer: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    overflow: 'hidden',
+    marginTop: 20,
+    paddingTop: 10,
+    marginHorizontal: 6,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 24,
+  },
+  emptyScrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+  },
+
+  // ── Mark All Row (inside white section) ──
+  markAllRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    paddingTop: 4,
+    paddingBottom: 2,
+  },
+  markAllRowRtl: {
+    justifyContent: 'flex-start',
   },
   markAllBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
+    gap: 5,
+    paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 14,
     backgroundColor: 'rgba(3, 190, 205, 0.08)',
@@ -365,64 +518,64 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primary,
   },
-  actionPlaceholder: {
-    width: 36,
-    height: 36,
+
+  // ── Date Grouping Sections ──
+  sectionWrapper: {
+    marginBottom: 8,
   },
-  scrollView: {
-    flex: 1,
+  sectionHeaderTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#111827',
+    marginTop: 10,
+    marginBottom: 10,
+    letterSpacing: -0.2,
   },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-  },
-  emptyScrollContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-  },
+
+  // ── Notification Cards (Matching the Mockup Rounded Rectangles) ──
   notificationCard: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 16,
     padding: 14,
-    marginBottom: 10,
+    marginBottom: 12,
     borderWidth: 1,
-    borderColor: 'rgba(3, 190, 205, 0.12)',
-    position: 'relative',
+    borderColor: 'transparent',
     ...Platform.select({
       ios: {
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1.5 },
-        shadowOpacity: 0.05,
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.04,
         shadowRadius: 3,
       },
       android: {
-        elevation: 1.5,
+        elevation: 1,
       },
     }),
   },
   unreadCard: {
-    backgroundColor: '#FAFEFF',
-    borderColor: 'rgba(3, 190, 205, 0.35)',
+    backgroundColor: '#F0FDFA',
+    borderColor: 'rgba(3, 190, 205, 0.3)',
   },
   cardRtl: {
     flexDirection: 'row-reverse',
   },
   iconWrapper: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
   },
   announcementIconBg: {
-    backgroundColor: 'rgba(3, 190, 205, 0.12)',
+    backgroundColor: 'rgba(3, 190, 205, 0.14)',
   },
   hadithIconBg: {
-    backgroundColor: 'rgba(217, 119, 6, 0.12)',
+    backgroundColor: 'rgba(217, 119, 6, 0.14)',
   },
+
   textContent: {
     flex: 1,
   },
@@ -439,10 +592,10 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   announcementBadge: {
-    backgroundColor: 'rgba(3, 190, 205, 0.12)',
+    backgroundColor: 'rgba(3, 190, 205, 0.14)',
   },
   hadithBadge: {
-    backgroundColor: 'rgba(217, 119, 6, 0.12)',
+    backgroundColor: 'rgba(217, 119, 6, 0.14)',
   },
   typeBadgeText: {
     fontSize: 11,
@@ -455,8 +608,8 @@ const styles = StyleSheet.create({
     color: '#D97706',
   },
   timeText: {
-    fontSize: 12,
-    color: '#8A9BA8',
+    fontSize: 11,
+    color: '#9CA3AF',
     fontWeight: '500',
   },
   cardTitle: {
@@ -471,23 +624,25 @@ const styles = StyleSheet.create({
   },
   cardDescription: {
     fontSize: 13,
-    color: '#5A6E82',
+    color: '#4B5563',
     lineHeight: 18,
   },
   mosqueNameText: {
-    fontSize: 12,
+    fontSize: 11,
     color: colors.primary,
-    fontWeight: '500',
+    fontWeight: '600',
     marginTop: 6,
   },
   cardUnreadDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#E44848',
+    backgroundColor: colors.primary,
     marginLeft: 6,
     marginTop: 4,
   },
+
+  // ── Permission Banner ──
   permissionBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -525,4 +680,6 @@ const styles = StyleSheet.create({
     color: '#B45309',
   },
 });
+
+export default NotificationsScreen;
 

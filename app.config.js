@@ -13,6 +13,11 @@ export default {
       translucent: false,
     },
 
+    androidNavigationBar: {
+      barStyle: "dark-content",
+      backgroundColor: "#FFFFFF",
+    },
+
     ios: {
       supportsTablet: true,
       bundleIdentifier: "com.khubaibkhatri.jah",
@@ -23,6 +28,7 @@ export default {
 
     android: {
       package: "com.khubaibkhatri.jah",
+      allowBackup: false,
       softwareKeyboardLayoutMode: "resize",
       googleServicesFile: "./google-services.json",
 

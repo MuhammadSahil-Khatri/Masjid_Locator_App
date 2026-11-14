@@ -138,14 +138,25 @@ const AnnouncementItemCard: React.FC<AnnouncementCardProps> = ({ item, isRtl }) 
 };
 
 // ── Main Screen ─────────────────────────────────────────────────────────────
-export const CategoryAnnouncementsScreen: React.FC = () => {
+export interface CategoryAnnouncementsScreenProps {
+  categoryId?: string;
+  categoryNameEn?: string;
+  categoryNameUr?: string;
+}
+
+export const CategoryAnnouncementsScreen: React.FC<CategoryAnnouncementsScreenProps> = ({
+  categoryId: propCategoryId,
+  categoryNameEn: propCategoryNameEn,
+  categoryNameUr: propCategoryNameUr,
+}) => {
   const insets = useSafeAreaInsets();
   const { params, goBack } = useNavigation();
   const { isRtl, triggerToast } = useApp();
 
-  const categoryId: string = params?.categoryId || '';
-  const categoryNameEn: string = params?.categoryName || params?.categoryNameEn || 'Announcement';
-  const categoryNameUr: string = params?.categoryNameUr || '';
+  const categoryId: string = propCategoryId || params?.categoryId || '';
+  const categoryNameEn: string =
+    propCategoryNameEn || params?.categoryName || params?.categoryNameEn || 'Announcement';
+  const categoryNameUr: string = propCategoryNameUr || params?.categoryNameUr || '';
 
   const [refreshing, setRefreshing] = useState(false);
   const [isScreenLoading, setIsScreenLoading] = useState(true);

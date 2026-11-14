@@ -8,7 +8,8 @@ interface NavigationContextType {
   params: any;
   navigate: (screen: AppScreen, params?: any) => void;
   goBack: () => void;
-  navigateFromNotification: (type: string, recordId: string) => void;
+  navigateFromNotification: (type?: string, recordId?: string) => void;
+  navigationAction: 'push' | 'pop' | 'none';
 }
 
 const NavigationContext = createContext<NavigationContextType | undefined>(undefined);
@@ -24,14 +25,17 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [history, setHistory] = useState<Array<{ screen: AppScreen; params: any }>>([
     { screen: 'Splash', params: undefined },
   ]);
+  const [navigationAction, setNavigationAction] = useState<'push' | 'pop' | 'none'>('none');
 
   const current = history[history.length - 1] || { screen: 'Home', params: undefined };
 
   const navigate = useCallback((screen: AppScreen, params?: any) => {
+    setNavigationAction('push');
     setHistory((prev) => [...prev, { screen, params }]);
   }, []);
 
   const goBack = useCallback(() => {
+    setNavigationAction('pop');
     setHistory((prev) => {
       if (prev.length > 1) {
         return prev.slice(0, -1);
@@ -40,25 +44,22 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
   }, []);
 
-  const navigateFromNotification = useCallback((type: string, recordId: string) => {
-    if (!type || !recordId) return;
-    const targetScreen: AppScreen =
-      type === 'announcement' ? 'AnnouncementDetail' : type === 'hadith' ? 'HadithDetail' : 'Notifications';
-
+  const navigateFromNotification = useCallback((type?: string, recordId?: string) => {
+    setNavigationAction('push');
     setHistory((prev) => {
       const active = prev[prev.length - 1];
       if (!active || active.screen === 'Splash' || active.screen === 'Welcome') {
-        // App cold-started from tap: replace splash with Home and push target detail screen
+        // App cold-started from tap: replace splash with Home and push Notifications screen
         return [
           { screen: 'Home', params: undefined },
-          { screen: targetScreen, params: { id: recordId } },
+          { screen: 'Notifications', params: undefined },
         ];
       }
-      // If already on target screen with same recordId, do not duplicate
-      if (active.screen === targetScreen && active.params?.id === recordId) {
+      // If already on Notifications screen, do not duplicate
+      if (active.screen === 'Notifications') {
         return prev;
       }
-      return [...prev, { screen: targetScreen, params: { id: recordId } }];
+      return [...prev, { screen: 'Notifications', params: undefined }];
     });
   }, []);
 
@@ -124,6 +125,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         navigate,
         goBack,
         navigateFromNotification,
+        navigationAction,
       }}
     >
       {children}

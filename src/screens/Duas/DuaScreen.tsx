@@ -1,11 +1,10 @@
-import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import React, { useMemo, useCallback, useRef, useEffect } from 'react';
 import {
   View,
   StyleSheet,
   TouchableOpacity,
   FlatList,
   ImageBackground,
-  StatusBar,
   Platform,
   NativeSyntheticEvent,
   NativeScrollEvent,
@@ -14,115 +13,47 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '../../components/ui/Text';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { useApp } from '../../context/AppContext';
-import { duaService, DuaItem } from '../../services/duaService';
+import { duaService } from '../../services/duaService';
 import { DuaCategoryCard } from './DuaCategoryCard';
-import { DuaCard } from './DuaCard';
 import { BackArrowIcon } from './DuaIcons';
 
-export const DuaScreen: React.FC = () => {
+export interface DuaScreenProps {
+  categoryId?: string | null;
+}
+
+// Preserve category list scroll offset across screen transitions
+const savedCategoryListScrollOffset = { current: 0 };
+
+export const DuaScreen: React.FC<DuaScreenProps> = () => {
   const insets = useSafeAreaInsets();
-  const { params, navigate, goBack } = useNavigation();
+  const { navigate, goBack } = useNavigation();
   const { isRtl } = useApp();
 
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(
-    params?.categoryId || null
-  );
-
-  const categoryFlatListRef = useRef<FlatList>(null);
-  const duaFlatListRef = useRef<FlatList>(null);
-
-  // Preserve scroll positions independently so screens never overwrite each other
-  const categoryListScrollOffset = useRef<number>(0);
-  const categoryScrollOffsets = useRef<Record<string, number>>({});
-
-  // Sync internal state with navigation params so back navigation
-  // (popping 'Duas' → 'Supplication') clears the category view
-  useEffect(() => {
-    setSelectedCategoryId(params?.categoryId || null);
-  }, [params?.categoryId]);
-
-  // Restore scroll positions when switching views
-  useEffect(() => {
-    if (!selectedCategoryId) {
-      // Returning to Categories List -> restore its preserved scroll position
-      if (categoryListScrollOffset.current > 0) {
-        const offset = categoryListScrollOffset.current;
-        const timer = setTimeout(() => {
-          categoryFlatListRef.current?.scrollToOffset({
-            offset,
-            animated: false,
-          });
-        }, 30);
-        return () => clearTimeout(timer);
-      }
-    } else {
-      // Visiting / revisiting a Dua category -> restore that category's own scroll position
-      const savedOffset = categoryScrollOffsets.current[selectedCategoryId] || 0;
-      if (savedOffset > 0) {
-        const timer = setTimeout(() => {
-          duaFlatListRef.current?.scrollToOffset({
-            offset: savedOffset,
-            animated: false,
-          });
-        }, 50);
-        return () => clearTimeout(timer);
-      }
-    }
-  }, [selectedCategoryId]);
-
+  const flatListRef = useRef<FlatList>(null);
   const categories = useMemo(() => duaService.getCategories(), []);
 
-  const activeCategory = useMemo(() => {
-    if (!selectedCategoryId) return null;
-    return categories.find((c) => c.id === selectedCategoryId) || null;
-  }, [selectedCategoryId, categories]);
-
-  // Handle header back press
-  const handleBack = useCallback(() => {
-    // When a category is open, go back in history (pops 'Duas' → 'Supplication')
-    // When on category list, pop to wherever we came from (e.g. Home)
-    goBack();
-  }, [goBack]);
-
-  // Duas for selected category
-  const displayedDuas = useMemo(() => {
-    if (selectedCategoryId) {
-      return duaService.getDuasByCategory(selectedCategoryId);
+  // Restore preserved scroll position
+  useEffect(() => {
+    if (savedCategoryListScrollOffset.current > 0) {
+      const offset = savedCategoryListScrollOffset.current;
+      const timer = setTimeout(() => {
+        flatListRef.current?.scrollToOffset({
+          offset,
+          animated: false,
+        });
+      }, 30);
+      return () => clearTimeout(timer);
     }
-    return [];
-  }, [selectedCategoryId]);
-
-  // Screen Title
-  const screenTitle = useMemo(() => {
-    if (activeCategory) {
-      return isRtl && activeCategory.titleUr ? activeCategory.titleUr : activeCategory.titleEn;
-    }
-    return isRtl ? 'دعائیں' : 'Supplication';
-  }, [activeCategory, isRtl]);
+  }, []);
 
   const handleCategoryScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      categoryListScrollOffset.current = event.nativeEvent.contentOffset.y;
+      savedCategoryListScrollOffset.current = event.nativeEvent.contentOffset.y;
     },
     []
   );
 
-  const handleDuaScroll = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (selectedCategoryId) {
-        categoryScrollOffsets.current[selectedCategoryId] =
-          event.nativeEvent.contentOffset.y;
-      }
-    },
-    [selectedCategoryId]
-  );
-
-  const renderDuaItem = useCallback(
-    ({ item, index }: { item: DuaItem; index: number }) => (
-      <DuaCard dua={item} index={index} isRtl={isRtl} />
-    ),
-    [isRtl]
-  );
+  const screenTitle = isRtl ? 'دعائیں' : 'Supplication';
 
   return (
     <ImageBackground
@@ -131,17 +62,18 @@ export const DuaScreen: React.FC = () => {
       imageStyle={styles.backgroundImageStyle}
       resizeMode="stretch"
     >
-
       {/* ── Floating Pill Header ── */}
       <View style={[styles.headerWrapper, { paddingTop: Math.max(insets.top - 20, 16) }]}>
-        <View style={styles.pillContainer}>
+        <View style={[styles.pillContainer, isRtl && styles.rowReverse]}>
           <TouchableOpacity
             style={styles.pillActionBtn}
             activeOpacity={0.7}
-            onPress={handleBack}
+            onPress={goBack}
             accessibilityLabel="Go Back"
           >
-            <BackArrowIcon size={14} color="#1D3B6D" />
+            <View style={isRtl ? { transform: [{ scaleX: -1 }] } : undefined}>
+              <BackArrowIcon size={14} color="#1D3B6D" />
+            </View>
           </TouchableOpacity>
 
           <Text style={styles.pillTitle} numberOfLines={1}>
@@ -152,17 +84,11 @@ export const DuaScreen: React.FC = () => {
         </View>
       </View>
 
-      {/* ── Main Content Area ── */}
+      {/* ── Categories List ── */}
       <View style={styles.contentArea}>
-        {/* VIEW 1: Categories List - kept mounted with display:none so scroll position is never lost */}
-        <View
-          style={[
-            styles.scrollContainer,
-            selectedCategoryId ? styles.hidden : null,
-          ]}
-        >
+        <View style={styles.scrollContainer}>
           <FlatList
-            ref={categoryFlatListRef}
+            ref={flatListRef}
             data={categories}
             keyExtractor={(item) => item.id}
             contentContainerStyle={[
@@ -175,54 +101,18 @@ export const DuaScreen: React.FC = () => {
             renderItem={({ item }) => (
               <DuaCategoryCard
                 category={item}
-                onPress={() => navigate('Duas', { categoryId: item.id })}
+                onPress={() =>
+                  navigate('Duas', {
+                    categoryId: item.id,
+                    categoryTitleEn: item.titleEn,
+                    categoryTitleUr: item.titleUr,
+                  })
+                }
                 isRtl={isRtl}
               />
             )}
           />
         </View>
-
-        {/* VIEW 2: Duas for selected category - keyed by categoryId so it never shares scroll state */}
-        {selectedCategoryId ? (
-          <View style={styles.scrollContainer}>
-            <FlatList
-              key={`dua-list-${selectedCategoryId}`}
-              ref={duaFlatListRef}
-              data={displayedDuas}
-              keyExtractor={(item) => item.id}
-              renderItem={renderDuaItem}
-              contentOffset={{
-                x: 0,
-                y: categoryScrollOffsets.current[selectedCategoryId] || 0,
-              }}
-              onScroll={handleDuaScroll}
-              scrollEventThrottle={16}
-              contentContainerStyle={[
-                styles.listContent,
-                { paddingBottom: Math.max(insets.bottom, 20) + 75 },
-              ]}
-              showsVerticalScrollIndicator={false}
-              initialNumToRender={8}
-              maxToRenderPerBatch={8}
-              windowSize={5}
-              ListEmptyComponent={
-                <View style={styles.emptyContainer}>
-                  <View style={styles.emptyCard}>
-                    <Text style={styles.emptyIcon}>📖</Text>
-                    <Text style={styles.emptyTitle}>
-                      {isRtl ? 'کوئی دعا نہیں ملی' : 'No Supplications Found'}
-                    </Text>
-                    <Text style={styles.emptySubtitle}>
-                      {isRtl
-                        ? 'اس زمرے میں فی الحال کوئی دعا دستیاب نہیں ہے۔'
-                        : 'No supplications available in this category.'}
-                    </Text>
-                  </View>
-                </View>
-              }
-            />
-          </View>
-        ) : null}
       </View>
     </ImageBackground>
   );
@@ -287,6 +177,7 @@ const styles = StyleSheet.create({
   },
   contentArea: {
     flex: 1,
+    overflow: 'hidden',
   },
   scrollContainer: {
     flex: 1,
@@ -297,56 +188,13 @@ const styles = StyleSheet.create({
     marginHorizontal: 5,
     overflow: 'hidden',
   },
-  hidden: {
-    display: 'none',
-  },
   listContent: {
     paddingHorizontal: 10,
     paddingTop: 8,
   },
-  emptyContainer: {
-    paddingTop: 40,
-    alignItems: 'center',
-    paddingHorizontal: 20,
-  },
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 24,
-    alignItems: 'center',
-    width: '100%',
-    borderWidth: 1.5,
-    borderColor: '#E8F3F5',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.1,
-        shadowRadius: 6,
-      },
-      android: {
-        elevation: 3,
-      },
-    }),
-  },
-  emptyIcon: {
-    fontSize: 40,
-    marginBottom: 12,
-  },
-  emptyTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#1D3B6D',
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  emptySubtitle: {
-    fontSize: 14,
-    color: '#657786',
-    textAlign: 'center',
-    lineHeight: 20,
-  },
   rowReverse: {
-    // flexDirection: 'row-reverse',
+    flexDirection: 'row-reverse',
   },
 });
+
+export default DuaScreen;

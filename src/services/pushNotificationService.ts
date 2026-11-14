@@ -7,11 +7,12 @@ import { isRunningInExpoGo } from 'expo';
 
 // ─── Storage keys ─────────────────────────────────────────────────────────────
 const STORAGE_KEYS = {
-  INSTALLATION_ID: '@masjid_installation_id_v1',
+  INSTALLATION_METADATA: '@masjid_installation_metadata_v2',
   LAST_REGISTERED_TOKEN: '@masjid_last_registered_token_v1',
   LAST_REGISTERED_AT: '@masjid_last_registered_at_v1',
 };
 
+const NOTIFICATIONS_STORAGE_KEY = '@masjid_notifications_list_v1';
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // ─── Expo Go detection ────────────────────────────────────────────────────────
@@ -58,6 +59,11 @@ function generateUUIDv4(): string {
 // ─── Public types ─────────────────────────────────────────────────────────────
 export type NotificationNavigationCallback = (type: string, recordId: string) => void;
 
+export interface InstallationMetadata {
+  installationId: string;
+  installationCreatedAt: string | null;
+}
+
 export interface PermissionRegistrationResult {
   granted: boolean;
   token: string | null;
@@ -91,17 +97,55 @@ class PushNotificationService {
     );
   }
 
-  // ── Persistent installation UUID ────────────────────────────────────────────
-  public async getOrCreateInstallationId(): Promise<string> {
+  // ── Persistent installation metadata (ID & CreatedAt) ───────────────────────
+  public async getInstallationMetadata(): Promise<InstallationMetadata> {
     try {
-      const stored = await AsyncStorage.getItem(STORAGE_KEYS.INSTALLATION_ID);
-      if (stored && UUID_V4_REGEX.test(stored)) return stored;
+      const stored = await AsyncStorage.getItem(STORAGE_KEYS.INSTALLATION_METADATA);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed.installationId === 'string' && UUID_V4_REGEX.test(parsed.installationId)) {
+          return {
+            installationId: parsed.installationId,
+            installationCreatedAt:
+              typeof parsed.installationCreatedAt === 'string'
+                ? parsed.installationCreatedAt
+                : new Date().toISOString(),
+          };
+        }
+      }
+
+      // Fresh installation or invalid metadata: generate new ID and record exact install timestamp
       const freshId = generateUUIDv4();
-      await AsyncStorage.setItem(STORAGE_KEYS.INSTALLATION_ID, freshId);
-      return freshId;
+      const freshInstallTimestamp = new Date().toISOString();
+      const freshMetadata: InstallationMetadata = {
+        installationId: freshId,
+        installationCreatedAt: freshInstallTimestamp,
+      };
+      await AsyncStorage.setItem(STORAGE_KEYS.INSTALLATION_METADATA, JSON.stringify(freshMetadata));
+
+      // Purge all legacy and stale notification caches to guarantee completely clean initial state
+      await AsyncStorage.removeItem(NOTIFICATIONS_STORAGE_KEY).catch(() => {});
+      await AsyncStorage.removeItem('@masjid_notifications_last_sync_v1').catch(() => {});
+      await AsyncStorage.removeItem('@masjid_installation_id_v1').catch(() => {});
+
+      return freshMetadata;
     } catch {
-      return generateUUIDv4();
+      const fallbackId = generateUUIDv4();
+      return {
+        installationId: fallbackId,
+        installationCreatedAt: new Date().toISOString(),
+      };
     }
+  }
+
+  public async getOrCreateInstallationId(): Promise<string> {
+    const meta = await this.getInstallationMetadata();
+    return meta.installationId;
+  }
+
+  public async getInstallationCreatedAt(): Promise<string | null> {
+    const meta = await this.getInstallationMetadata();
+    return meta.installationCreatedAt;
   }
 
   // ── Foreground handler & Android channel ────────────────────────────────────
@@ -158,19 +202,26 @@ class PushNotificationService {
       const platform = Platform.OS === 'ios' ? 'ios' : 'android';
       const tokenKey = pushToken || '__NULL__';
 
-      // Skip redundant call if same token was registered within the last 24 h
+      const currentMetadata = await this.getInstallationMetadata();
+      const targetInstallationId =
+        currentMetadata.installationId === installationId ? installationId : currentMetadata.installationId;
+
+      // Skip redundant call ONLY IF we already have a confirmed installationCreatedAt
+      // and the same token was registered within the last 24h
       const lastToken = await AsyncStorage.getItem(STORAGE_KEYS.LAST_REGISTERED_TOKEN);
       const lastRegisteredAt = await AsyncStorage.getItem(STORAGE_KEYS.LAST_REGISTERED_AT);
-      if (lastToken === tokenKey && lastRegisteredAt) {
+      if (currentMetadata.installationCreatedAt && lastToken === tokenKey && lastRegisteredAt) {
         const hoursSinceLast = (Date.now() - new Date(lastRegisteredAt).getTime()) / (1000 * 60 * 60);
         if (hoursSinceLast < 24) {
-          console.log('[PushNotificationService] Supabase registration skipped (token deduplicated within 24h).');
+          console.log(
+            '[PushNotificationService] Supabase registration skipped (token deduplicated within 24h and installation timestamp cached).'
+          );
           return true;
         }
       }
 
       console.log('[PushNotificationService] Registering device with Supabase Edge Function...', {
-        installationId,
+        installationId: targetInstallationId,
         hasPushToken: !!pushToken,
         platform,
       });
@@ -183,7 +234,7 @@ class PushNotificationService {
           apikey: supabaseAnonKey,
         },
         body: JSON.stringify({
-          installation_id: installationId,
+          installation_id: targetInstallationId,
           expo_push_token: pushToken,
           platform,
         }),
@@ -195,6 +246,25 @@ class PushNotificationService {
         return false;
       }
 
+      const json = await response.json().catch(() => null);
+      const serverCreatedAt =
+        json?.installation_created_at ||
+        json?.created_at ||
+        json?.data?.installation_created_at ||
+        json?.data?.created_at ||
+        null;
+
+      // Persist installation_created_at if returned
+      // NEVER overwrite an existing timestamp during ordinary token refreshes
+      if (serverCreatedAt && !currentMetadata.installationCreatedAt) {
+        const updatedMeta: InstallationMetadata = {
+          installationId: targetInstallationId,
+          installationCreatedAt: serverCreatedAt,
+        };
+        await AsyncStorage.setItem(STORAGE_KEYS.INSTALLATION_METADATA, JSON.stringify(updatedMeta));
+        console.log('[PushNotificationService] Stored installation_created_at:', serverCreatedAt);
+      }
+
       console.log('[PushNotificationService] Supabase device registration succeeded.');
       await AsyncStorage.setItem(STORAGE_KEYS.LAST_REGISTERED_TOKEN, tokenKey);
       await AsyncStorage.setItem(STORAGE_KEYS.LAST_REGISTERED_AT, new Date().toISOString());
@@ -204,6 +274,33 @@ class PushNotificationService {
       return false;
     } finally {
       this.isRegistering = false;
+    }
+  }
+
+  // ── Retry Registration If Timestamp Is Pending ──────────────────────────────
+  public async retryRegistrationIfPending(): Promise<boolean> {
+    try {
+      const createdAt = await this.getInstallationCreatedAt();
+      if (createdAt) return true;
+
+      const installationId = await this.getOrCreateInstallationId();
+      if (isExpoGo() || !Device.isDevice) {
+        return await this.registerDevice(installationId, null);
+      }
+
+      const perm = await this.getPermissionStatus();
+      let pushToken: string | null = null;
+      if (perm.granted) {
+        const projectId = this.getProjectId();
+        try {
+          const res = await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined);
+          pushToken = res.data;
+        } catch {}
+      }
+      return await this.registerDevice(installationId, pushToken);
+    } catch (err) {
+      console.warn('[PushNotificationService] retryRegistrationIfPending error:', err);
+      return false;
     }
   }
 
@@ -495,10 +592,9 @@ class PushNotificationService {
   public handleNotificationResponse(response: Notifications.NotificationResponse): void {
     try {
       const data = response?.notification?.request?.content?.data as any;
-      if (!data) return;
-      const type = data.type;
-      const recordId = data.record_id || data.recordId;
-      if (type && recordId && this.navigationCallback) {
+      const type = data?.type || 'notification';
+      const recordId = data?.record_id || data?.recordId || '';
+      if (this.navigationCallback) {
         this.navigationCallback(type, recordId);
       }
     } catch (err) {

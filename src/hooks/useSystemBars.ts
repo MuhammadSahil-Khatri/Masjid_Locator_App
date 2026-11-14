@@ -62,12 +62,12 @@ export const useSystemBars = (backgroundColor: string) => {
       }
 
       // ── Root background ──
-      SystemUI.setBackgroundColorAsync("#FAFEFF").catch(() => {});
+      SystemUI.setBackgroundColorAsync("#FFFFFF").catch(() => {});
 
-      // ── Universal Android System Bottom Navigation Bar ─────────────────────
+      // ── Universal Android System Bottom Navigation Bar (Downwards Bar) ───
       try {
         if (typeof NavigationBar.setStyle === "function") {
-          NavigationBar.setStyle("dark");
+          NavigationBar.setStyle("light");
         }
       } catch {
         // Ignored if navigation bar styling is unavailable

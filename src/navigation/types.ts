@@ -17,6 +17,7 @@ export type MainTabParamList = {
   Supplication: undefined;
   Duas: undefined;
   Dua: undefined;
+  DuaList: undefined;
 };
 
 export type AppScreen = 
@@ -24,6 +25,7 @@ export type AppScreen =
   | 'Supplication'
   | 'Duas'
   | 'Dua'
+  | 'DuaList'
   | 'Announcements'
   | 'Auth' 
   | 'MosqueDetails' 

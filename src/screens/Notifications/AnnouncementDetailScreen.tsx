@@ -4,12 +4,12 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Share,
+  Image,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { Share2, Calendar, Clock, MapPin, Globe } from 'lucide-react-native';
 import { Text } from '../../components/ui/Text';
 import { colors } from '../../theme';
 import { typography } from '../../theme/typography';
@@ -17,7 +17,6 @@ import { useNavigation } from '../../navigation/NavigationContext';
 import { useApp } from '../../context/AppContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { notificationService } from '../../services/notificationService';
-import { LoadingState } from '../../components/common/LoadingState';
 import { EmptyState } from '../../components/common/EmptyState';
 
 const BackArrowIcon = ({ color = '#1D3B6D', size = 14 }: { color?: string; size?: number }) => (
@@ -26,13 +25,13 @@ const BackArrowIcon = ({ color = '#1D3B6D', size = 14 }: { color?: string; size?
   </Svg>
 );
 
-export const AnnouncementDetailScreen: React.FC = () => {
+export const AnnouncementDetailScreen: React.FC<{ id?: string }> = ({ id: propId }) => {
   const insets = useSafeAreaInsets();
   const { isRtl } = useApp();
   const { params, goBack } = useNavigation();
   const { markRecordAsRead } = useNotifications();
 
-  const announcementId = params?.id;
+  const announcementId = propId || params?.id;
 
   const [loading, setLoading] = useState(true);
   const [announcement, setAnnouncement] = useState<any | null>(null);
@@ -59,10 +58,9 @@ export const AnnouncementDetailScreen: React.FC = () => {
         } else {
           setAnnouncement(record);
           setIsUnavailable(false);
-          // Read synchronization: mark this announcement as read locally
           markRecordAsRead('announcement', announcementId);
         }
-      } catch (err) {
+      } catch {
         if (isMounted) setIsUnavailable(true);
       } finally {
         if (isMounted) setLoading(false);
@@ -76,30 +74,39 @@ export const AnnouncementDetailScreen: React.FC = () => {
     };
   }, [announcementId, markRecordAsRead]);
 
-  const handleShare = async () => {
-    if (!announcement) return;
-    try {
-      const text = `${announcement.description_ur || ''}\n\n${announcement.description_en || ''}`.trim();
-      await Share.share({
-        message: text,
-        title: 'Jamiyat Ahl-e-Hadith Announcement',
-      });
-    } catch {}
-  };
-
   const categoryName = isRtl
     ? announcement?.announcement_categories?.name_ur || announcement?.announcement_categories?.name_en || 'اعلان'
     : announcement?.announcement_categories?.name_en || announcement?.announcement_categories?.name_ur || 'Announcement';
 
   const mosqueName = announcement?.mosques?.name;
 
+  const formattedDate = announcement?.created_at
+    ? new Date(announcement.created_at).toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })
+    : '';
+
+  const englishText = announcement?.description_en || announcement?.description || '';
+  const urduText = announcement?.description_ur || announcement?.description || announcement?.description_en || '';
+  const activeContent = showEnglish ? (englishText || urduText) : (urduText || englishText);
+  const isUrduContent = /[\u0600-\u06FF]/.test(activeContent);
+
   return (
-    <View style={[styles.rootContainer, { paddingTop: insets.top }]}>
-      {/* ── Top Header ── */}
-      <View style={styles.headerWrapper}>
-        <View style={[styles.headerRow, isRtl && { flexDirection: 'row-reverse' }]}>
+    <View style={styles.rootContainer}>
+      {/* Decorative Islamic Background Pattern */}
+      <Image
+        source={require('../../../assets/background_image_vertical.png')}
+        style={styles.backgroundImage}
+        resizeMode="stretch"
+      />
+
+      {/* ── Floating Pill Header ── */}
+      <View style={[styles.headerWrapper, { paddingTop: Math.max(insets.top - 20, 16) }]}>
+        <View style={[styles.pillContainer, isRtl && styles.pillContainerRtl]}>
           <TouchableOpacity
-            style={styles.backBtn}
+            style={styles.pillActionBtn}
             onPress={goBack}
             activeOpacity={0.7}
             accessibilityLabel="Go back"
@@ -109,42 +116,36 @@ export const AnnouncementDetailScreen: React.FC = () => {
             </View>
           </TouchableOpacity>
 
-          <Text style={styles.headerTitle} numberOfLines={1}>
+          <Text style={styles.pillTitle} numberOfLines={1}>
             {categoryName}
           </Text>
 
-          {announcement && !isUnavailable ? (
-            <TouchableOpacity
-              style={styles.shareBtn}
-              onPress={handleShare}
-              activeOpacity={0.7}
-              accessibilityLabel="Share announcement"
-            >
-              <Share2 size={18} color="#1D3B6D" />
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.actionPlaceholder} />
-          )}
+          <View style={styles.pillActionPlaceholder} />
         </View>
       </View>
 
-      {/* ── Body ── */}
+      {/* ── Content ── */}
       {loading ? (
         <View style={styles.centered}>
-          <LoadingState message={isRtl ? 'اعلان لوڈ ہو رہا ہے...' : 'Loading announcement...'} />
+          <ActivityIndicator size="large" color="#03BECD" />
+          <Text style={styles.loadingText}>
+            {isRtl ? 'اعلان لوڈ ہو رہا ہے...' : 'Loading Announcement...'}
+          </Text>
         </View>
       ) : isUnavailable || !announcement ? (
         <View style={styles.centered}>
-          <EmptyState
-            title={isRtl ? 'اعلان دستیاب نہیں ہے' : 'Announcement Unavailable'}
-            description={
-              isRtl
-                ? 'یہ اعلان اب دستیاب نہیں ہے یا اسے حذف/غیر فعال کر دیا گیا ہے۔'
-                : 'This announcement is no longer active or has been removed.'
-            }
-            onRetry={goBack}
-            retryLabel={isRtl ? 'واپس جائیں' : 'Go Back'}
-          />
+          <View style={styles.emptyCard}>
+            <EmptyState
+              title={isRtl ? 'اعلان دستیاب نہیں ہے' : 'Announcement Unavailable'}
+              description={
+                isRtl
+                  ? 'یہ اعلان اب دستیاب نہیں ہے یا اسے حذف/غیر فعال کر دیا گیا ہے۔'
+                  : 'This announcement is no longer active or has been removed.'
+              }
+              onRetry={goBack}
+              retryLabel={isRtl ? 'واپس جائیں' : 'Go Back'}
+            />
+          </View>
         </View>
       ) : (
         <ScrollView
@@ -152,65 +153,51 @@ export const AnnouncementDetailScreen: React.FC = () => {
           contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 40 }]}
           showsVerticalScrollIndicator={false}
         >
-          {/* Main Card */}
+          {/* Main Announcement Card (Matching CategoryAnnouncementsScreen & HadeesScreen) */}
           <View style={styles.card}>
-            {/* Category Badge & Mosque row */}
-            <View style={[styles.badgeRow, isRtl && { flexDirection: 'row-reverse' }]}>
-              <View style={styles.categoryBadge}>
-                <Text style={styles.categoryBadgeText}>{categoryName}</Text>
-              </View>
+            {/* Announcement Body Content */}
+            <Text
+              style={[
+                styles.bodyContentText,
+                isUrduContent ? styles.bodyContentUrdu : styles.bodyContentEnglish,
+                isRtl && styles.textRtl,
+              ]}
+            >
+              {activeContent}
+            </Text>
 
-              {mosqueName ? (
-                <View style={[styles.mosqueRow, isRtl && { flexDirection: 'row-reverse' }]}>
-                  <MapPin size={14} color={colors.primary} />
-                  <Text style={styles.mosqueText} numberOfLines={1}>
-                    {mosqueName}
+            {/* Line Breaker */}
+            <View style={styles.lineBreaker} />
+
+            {/* Footer Row */}
+            <View style={styles.cardFooter}>
+              <View style={[styles.footerMetaRow, isRtl && styles.rowReverse]}>
+                {formattedDate ? (
+                  <Text style={styles.footerDate}>{formattedDate}</Text>
+                ) : null}
+
+                {mosqueName ? (
+                  <Text style={styles.footerMosque} numberOfLines={1}>
+                    📍 {mosqueName}
                   </Text>
+                ) : null}
+              </View>
+
+              {/* Translate Action */}
+              {(!!announcement.description_en || !!announcement.description_ur) && (
+                <View style={[styles.translateRow, isRtl && styles.alignRight]}>
+                  <TouchableOpacity
+                    style={styles.translateBtn}
+                    onPress={() => setShowEnglish((prev) => !prev)}
+                    activeOpacity={0.7}
+                    accessibilityLabel={showEnglish ? 'Translate into Urdu' : 'Translate into English'}
+                  >
+                    <Text style={styles.translateBtnText}>
+                      {showEnglish ? '> translate into Urdu' : '> translate into English'}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
-              ) : null}
-            </View>
-
-            {/* Translation language toggle button */}
-            <View style={[styles.langToggleRow, isRtl && { flexDirection: 'row-reverse' }]}>
-              <TouchableOpacity
-                style={styles.langToggleBtn}
-                onPress={() => setShowEnglish((prev) => !prev)}
-                activeOpacity={0.8}
-              >
-                <Globe size={14} color={colors.primary} />
-                <Text style={styles.langToggleText}>
-                  {showEnglish ? 'اردو دیکھیں' : 'View English'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Description Body */}
-            {showEnglish ? (
-              <Text style={styles.descriptionEn}>
-                {announcement.description_en || announcement.description_ur}
-              </Text>
-            ) : (
-              <Text style={styles.descriptionUr}>
-                {announcement.description_ur || announcement.description_en}
-              </Text>
-            )}
-
-            {/* Meta Information Footer */}
-            <View style={styles.metaDivider} />
-            <View style={[styles.metaFooter, isRtl && { flexDirection: 'row-reverse' }]}>
-              <View style={[styles.metaItem, isRtl && { flexDirection: 'row-reverse' }]}>
-                <Calendar size={14} color="#8A9BA8" />
-                <Text style={styles.metaText}>
-                  {new Date(announcement.created_at).toLocaleDateString()}
-                </Text>
-              </View>
-
-              <View style={[styles.metaItem, isRtl && { flexDirection: 'row-reverse' }]}>
-                <Clock size={14} color="#8A9BA8" />
-                <Text style={styles.metaText}>
-                  {new Date(announcement.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </Text>
-              </View>
+              )}
             </View>
           </View>
         </ScrollView>
@@ -222,159 +209,193 @@ export const AnnouncementDetailScreen: React.FC = () => {
 const styles = StyleSheet.create({
   rootContainer: {
     flex: 1,
-    backgroundColor: '#FAFEFF',
+    backgroundColor: '#004D61',
   },
+  backgroundImage: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
+  },
+
+  // ── Floating Pill Header ──
   headerWrapper: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(3, 190, 205, 0.2)',
-    backgroundColor: '#FFFFFF',
+    paddingBottom: 16,
   },
-  headerRow: {
+  pillContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    marginHorizontal: 50,
+    height: 48,
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    marginTop: 8,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.12,
+        shadowRadius: 6,
+      },
+      android: {
+        elevation: 4,
+      },
+      default: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.12,
+        shadowRadius: 6,
+      },
+    }),
   },
-  backBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F0F8FA',
-    justifyContent: 'center',
+  pillContainerRtl: {
+    flexDirection: 'row-reverse',
+  },
+  pillActionBtn: {
+    width: 32,
+    height: 32,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  headerTitle: {
-    fontSize: 18,
+  pillActionPlaceholder: {
+    width: 32,
+    height: 32,
+  },
+  pillTitle: {
+    fontSize: 16,
     fontWeight: '700',
     color: '#1D3B6D',
+    textAlign: 'center',
     letterSpacing: 0.2,
+    flex: 1,
   },
-  shareBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F0F8FA',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  actionPlaceholder: {
-    width: 36,
-    height: 36,
-  },
+
+  // ── Body ──
   centered: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 24,
+  },
+  loadingText: {
+    marginTop: 12,
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  emptyCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
     padding: 20,
+    width: '100%',
   },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 16,
+    paddingTop: 8,
   },
+
+  // ── Card ──
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(3, 190, 205, 0.15)',
+    borderRadius: 22,
+    paddingHorizontal: 22,
+    paddingTop: 22,
+    paddingBottom: 16,
     ...Platform.select({
       ios: {
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.06,
-        shadowRadius: 4,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.1,
+        shadowRadius: 8,
       },
       android: {
-        elevation: 2,
+        elevation: 3,
+      },
+      default: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.1,
+        shadowRadius: 8,
       },
     }),
   },
-  badgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
+  bodyContentText: {
+    color: '#1D3B6D',
+    paddingHorizontal: 4,
   },
-  categoryBadge: {
-    backgroundColor: 'rgba(3, 190, 205, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
+  bodyContentEnglish: {
+    fontSize: 16,
+    lineHeight: 28,
+    textAlign: 'left',
+    fontWeight: '500',
   },
-  categoryBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.primary,
-  },
-  mosqueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  mosqueText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#5A6E82',
-  },
-  langToggleRow: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: 14,
-  },
-  langToggleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(3, 190, 205, 0.08)',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  langToggleText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.primary,
-  },
-  descriptionUr: {
-    fontSize: 18,
-    color: '#1A2D42',
-    lineHeight: 34,
+  bodyContentUrdu: {
+    fontSize: 20,
+    lineHeight: 38,
     textAlign: 'right',
     fontFamily: typography.fonts.urdu.regular,
-    marginVertical: 8,
   },
-  descriptionEn: {
-    fontSize: 15,
-    color: '#1A2D42',
-    lineHeight: 24,
-    textAlign: 'left',
-    fontFamily: typography.fonts.english.regular,
-    marginVertical: 8,
+  textRtl: {
+    textAlign: 'right',
   },
-  metaDivider: {
-    height: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.06)',
-    marginTop: 18,
-    marginBottom: 12,
+  lineBreaker: {
+    height: 0.5,
+    backgroundColor: '#E5E7EB',
+    width: '100%',
+    alignSelf: 'center',
+    marginTop: 16,
+    marginBottom: 10,
   },
-  metaFooter: {
+
+  // ── Card Footer ──
+  cardFooter: {
+    flexDirection: 'column',
+    gap: 6,
+  },
+  footerMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    width: '100%',
   },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  metaText: {
+  footerDate: {
     fontSize: 12,
-    color: '#8A9BA8',
+    color: '#8C9199',
     fontWeight: '500',
+  },
+  footerMosque: {
+    fontSize: 12,
+    color: colors.primary,
+    fontWeight: '600',
+    maxWidth: '65%',
+  },
+  translateRow: {
+    marginTop: 2,
+  },
+  translateBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  translateBtnText: {
+    fontSize: 12,
+    color: '#03BECD',
+    fontWeight: '600',
+  },
+  rowReverse: {
+    flexDirection: 'row-reverse',
+  },
+  alignRight: {
+    alignItems: 'flex-end',
+    alignSelf: 'flex-end',
   },
 });
 
+export default AnnouncementDetailScreen;
