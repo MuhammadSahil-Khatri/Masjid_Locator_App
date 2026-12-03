@@ -1,6 +1,8 @@
-﻿import { supabase } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import { queryClient } from '../lib/queryClient';
+import { ANNOUNCEMENTS_QUERY_KEYS } from '../queries/queryKeys';
 import { storageService } from './storageService';
+import { announcementImageService } from './announcementImageService';
 
 export interface Announcement {
   id: string;
@@ -8,6 +10,7 @@ export interface Announcement {
   category_id: string;
   description_en: string;
   description_ur: string;
+  image_path?: string | null;
   created_by: string;
   is_active: boolean;
   created_at: string;
@@ -352,6 +355,7 @@ export const announcementService = {
     category_id: string;
     description_en: string;
     description_ur: string;
+    image_path?: string | null;
     created_by: string;
     is_active?: boolean;
     title?: string;
@@ -392,6 +396,7 @@ export const announcementService = {
         category_id: announcement.category_id,
         description_en: announcement.description_en,
         description_ur: announcement.description_ur,
+        ...(announcement.image_path !== undefined ? { image_path: announcement.image_path } : {}),
         created_by: user.id,
         is_active: announcement.is_active ?? true,
       })
@@ -402,7 +407,7 @@ export const announcementService = {
       console.error('Error creating announcement:', error);
       throw error;
     }
-    queryClient.invalidateQueries({ queryKey: ['announcements'] });
+    queryClient.invalidateQueries({ queryKey: ANNOUNCEMENTS_QUERY_KEYS.root });
     return data;
   },
 
@@ -419,10 +424,29 @@ export const announcementService = {
       console.error('Error updating announcement:', error);
       throw error;
     }
-    queryClient.invalidateQueries({ queryKey: ['announcements'] });
+    queryClient.invalidateQueries({ queryKey: ANNOUNCEMENTS_QUERY_KEYS.root });
   },
 
-  async deleteAnnouncement(id: string): Promise<void> {
+  async deleteAnnouncement(id: string): Promise<{ imageCleanupFailed?: boolean }> {
+    let imageCleanupFailed = false;
+
+    // Fetch existing image_path before deleting the DB row so Storage RLS policies
+    // that join against public.announcements can still validate ownership.
+    const { data: existing } = await supabase
+      .from('announcements')
+      .select('id, image_path')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (existing?.image_path) {
+      try {
+        await announcementImageService.deleteAnnouncementImage(existing.image_path, id);
+      } catch (cleanupErr) {
+        imageCleanupFailed = true;
+        console.warn('[announcementService] Storage image cleanup failed during delete:', cleanupErr);
+      }
+    }
+
     const { error } = await supabase
       .from('announcements')
       .delete()
@@ -432,6 +456,7 @@ export const announcementService = {
       console.error('Error deleting announcement:', error);
       throw error;
     }
-    queryClient.invalidateQueries({ queryKey: ['announcements'] });
+    queryClient.invalidateQueries({ queryKey: ANNOUNCEMENTS_QUERY_KEYS.root });
+    return { imageCleanupFailed };
   },
 };

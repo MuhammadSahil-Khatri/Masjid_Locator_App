@@ -16,7 +16,8 @@ import { typography } from '../../theme/typography';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { useApp } from '../../context/AppContext';
 import { useNotifications } from '../../context/NotificationContext';
-import { notificationService } from '../../services/notificationService';
+import { useAnnouncementDetailQuery } from '../../queries/useAnnouncementsQueries';
+import { AnnouncementImage } from '../../components/announcements/AnnouncementImage';
 import { EmptyState } from '../../components/common/EmptyState';
 
 const BackArrowIcon = ({ color = '#1D3B6D', size = 14 }: { color?: string; size?: number }) => (
@@ -33,46 +34,28 @@ export const AnnouncementDetailScreen: React.FC<{ id?: string }> = ({ id: propId
 
   const announcementId = propId || params?.id;
 
-  const [loading, setLoading] = useState(true);
-  const [announcement, setAnnouncement] = useState<any | null>(null);
-  const [isUnavailable, setIsUnavailable] = useState(false);
+  const {
+    data: announcement,
+    isLoading,
+    isError,
+  } = useAnnouncementDetailQuery(announcementId);
+
   const [showEnglish, setShowEnglish] = useState(!isRtl);
 
   useEffect(() => {
-    let isMounted = true;
+    setShowEnglish(!isRtl);
+  }, [isRtl]);
 
-    async function loadRecord() {
-      if (!announcementId) {
-        setIsUnavailable(true);
-        setLoading(false);
-        return;
-      }
-
-      setLoading(true);
-      try {
-        const record = await notificationService.fetchAnnouncementById(announcementId);
-        if (!isMounted) return;
-
-        if (!record || record.is_active === false) {
-          setIsUnavailable(true);
-        } else {
-          setAnnouncement(record);
-          setIsUnavailable(false);
-          markRecordAsRead('announcement', announcementId);
-        }
-      } catch {
-        if (isMounted) setIsUnavailable(true);
-      } finally {
-        if (isMounted) setLoading(false);
-      }
+  useEffect(() => {
+    if (announcement?.id && announcement.is_active !== false) {
+      markRecordAsRead('announcement', announcement.id);
     }
+  }, [announcement?.id, announcement?.is_active, markRecordAsRead]);
 
-    loadRecord();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [announcementId, markRecordAsRead]);
+  const loading = Boolean(announcementId) && isLoading;
+  const isUnavailable =
+    !announcementId ||
+    (!isLoading && (isError || !announcement || announcement.is_active === false));
 
   const categoryName = isRtl
     ? announcement?.announcement_categories?.name_ur || announcement?.announcement_categories?.name_en || 'اعلان'
@@ -155,6 +138,15 @@ export const AnnouncementDetailScreen: React.FC<{ id?: string }> = ({ id: propId
         >
           {/* Main Announcement Card (Matching CategoryAnnouncementsScreen & HadeesScreen) */}
           <View style={styles.card}>
+            {/* Optional Announcement Image */}
+            {announcement.image_path ? (
+              <AnnouncementImage
+                imagePath={announcement.image_path}
+                variant="detail"
+                isRtl={isRtl}
+              />
+            ) : null}
+
             {/* Announcement Body Content */}
             <Text
               style={[

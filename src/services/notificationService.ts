@@ -412,7 +412,7 @@ class NotificationService {
   public async fetchAnnouncementById(id: string) {
     const { data, error } = await supabase
       .from('announcements')
-      .select('id, mosque_id, category_id, description_en, description_ur, is_active, created_at, updated_at, announcement_categories(name_en, name_ur), mosques(name)')
+      .select('id, mosque_id, category_id, description_en, description_ur, image_path, is_active, created_at, updated_at, announcement_categories(name_en, name_ur), mosques(name)')
       .eq('id', id)
       .eq('is_active', true)
       .maybeSingle();

@@ -5,8 +5,11 @@
  */
 
 export const ANNOUNCEMENTS_QUERY_KEYS = {
+  root: ['announcements'] as const,
   allPublic: ['announcements', 'public'] as const,
   categories: ['announcements', 'categories'] as const,
+  byMosque: (mosqueId: string) => ['announcements', 'mosque', mosqueId] as const,
+  detail: (id: string) => ['announcements', 'detail', id] as const,
 };
 
 export const MOSQUES_QUERY_KEYS = {

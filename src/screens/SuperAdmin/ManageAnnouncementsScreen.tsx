@@ -14,6 +14,7 @@ import {
   Platform,
   Switch,
   Keyboard,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -32,6 +33,8 @@ import {
   ChevronDown,
   Check,
   Globe,
+  Camera,
+  RefreshCw,
 } from 'lucide-react-native';
 import { colors, spacing, typography } from '../../theme';
 import SectionHeader from './components/SectionHeader';
@@ -39,6 +42,8 @@ import { useApp } from '../../context/AppContext';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { supabase } from '../../lib/supabase';
 import { announcementService, Announcement, AnnouncementCategory } from '../../services/announcementService';
+import { announcementImageService, SelectedAnnouncementImage } from '../../services/announcementImageService';
+import { AnnouncementImage } from '../../components/announcements/AnnouncementImage';
 import { mosqueService } from '../../services/mosqueService';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -62,7 +67,7 @@ interface ManageAnnouncementCardProps {
   onPress: () => void;
 }
 
-const ManageAnnouncementCard: React.FC<ManageAnnouncementCardProps> = ({ item, onPress }) => {
+const ManageAnnouncementCard: React.FC<ManageAnnouncementCardProps> = React.memo(({ item, onPress }) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
   const englishText = item.description_en || item.description || '';
@@ -130,6 +135,11 @@ const ManageAnnouncementCard: React.FC<ManageAnnouncementCardProps> = ({ item, o
         </View>
       </View>
 
+      {/* Optional Announcement Image */}
+      {item.image_path ? (
+        <AnnouncementImage imagePath={item.image_path} variant="compact" />
+      ) : null}
+
       {/* English Description */}
       {!!englishText && (
         <Text
@@ -157,7 +167,7 @@ const ManageAnnouncementCard: React.FC<ManageAnnouncementCardProps> = ({ item, o
 
     </TouchableOpacity>
   );
-};
+});
 
 // ─── Main Screen ─────────────────────────────────────────────────────────────
 
@@ -198,6 +208,13 @@ export const ManageAnnouncementsScreen: React.FC = () => {
   const [formCategoryId, setFormCategoryId] = useState('');
   const [formIsActive, setFormIsActive] = useState(true);
   const [formCreatedAt, setFormCreatedAt] = useState<string | null>(null);
+  const [existingImagePath, setExistingImagePath] = useState<string | null>(null);
+  const [pendingImage, setPendingImage] = useState<SelectedAnnouncementImage | null>(null);
+  const [removeExistingImage, setRemoveExistingImage] = useState(false);
+  const [pickingImage, setPickingImage] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [previewAspectRatio, setPreviewAspectRatio] = useState<number>(4 / 3);
+  const [saveProgressText, setSaveProgressText] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
@@ -367,6 +384,12 @@ export const ManageAnnouncementsScreen: React.FC = () => {
     setFormCategoryId(categories[0]?.id || '');
     setFormIsActive(true);
     setFormCreatedAt(null);
+    setExistingImagePath(null);
+    setPendingImage(null);
+    setRemoveExistingImage(false);
+    setPreviewAspectRatio(4 / 3);
+    setImageError(null);
+    setSaveProgressText(null);
     setFormError(null);
     setMosquePickerSearch('');
     setShowModal(true);
@@ -381,6 +404,12 @@ export const ManageAnnouncementsScreen: React.FC = () => {
     setFormCategoryId(item.category_id || '');
     setFormIsActive(item.is_active);
     setFormCreatedAt(item.created_at || null);
+    setExistingImagePath(item.image_path || null);
+    setPendingImage(null);
+    setRemoveExistingImage(false);
+    setPreviewAspectRatio(4 / 3);
+    setImageError(null);
+    setSaveProgressText(null);
     setFormError(null);
     setMosquePickerSearch('');
     setShowModal(true);
@@ -390,11 +419,59 @@ export const ManageAnnouncementsScreen: React.FC = () => {
     if (saving) return;
     setShowModal(false);
     setShowMosquePicker(false);
+    setPendingImage(null);
+    setRemoveExistingImage(false);
+    setImageError(null);
+    setSaveProgressText(null);
     setFormError(null);
   }, [saving]);
 
+  const handlePickImage = useCallback(async () => {
+    if (saving || pickingImage) return;
+    setPickingImage(true);
+    setImageError(null);
+    setFormError(null);
+
+    try {
+      const result = await announcementImageService.pickAnnouncementImage();
+      if (result.error) {
+        setImageError(result.error);
+        return;
+      }
+      if (!result.canceled && result.asset) {
+        setPendingImage(result.asset);
+        setRemoveExistingImage(false);
+        if (result.asset.width && result.asset.height && result.asset.height > 0) {
+          setPreviewAspectRatio(result.asset.width / result.asset.height);
+        } else {
+          setPreviewAspectRatio(4 / 3);
+        }
+      }
+    } finally {
+      setPickingImage(false);
+    }
+  }, [saving, pickingImage]);
+
+  const handleRemoveImage = useCallback(() => {
+    if (saving || pickingImage) return;
+    setPendingImage(null);
+    setImageError(null);
+    if (existingImagePath) {
+      setRemoveExistingImage(true);
+    }
+  }, [saving, pickingImage, existingImagePath]);
+
+  const modalPreviewUri = useMemo(() => {
+    if (pendingImage?.uri) return pendingImage.uri;
+    if (!removeExistingImage && existingImagePath) {
+      return announcementImageService.getAnnouncementImageUrl(existingImagePath);
+    }
+    return null;
+  }, [pendingImage, removeExistingImage, existingImagePath]);
+
   const handleSave = useCallback(async () => {
     setFormError(null);
+    setImageError(null);
 
     const descEn = formDescriptionEn.trim();
     const descUr = formDescriptionUr.trim();
@@ -438,16 +515,86 @@ export const ManageAnnouncementsScreen: React.FC = () => {
       }
 
       if (editMode && editId) {
-        await announcementService.updateAnnouncement(editId, {
-          description_en: descEn,
-          description_ur: descUr,
-          mosque_id: targetMosqueId,
-          category_id: formCategoryId,
-          is_active: formIsActive,
-        });
-        triggerToast('Announcement updated successfully.');
+        if (pendingImage) {
+          setSaveProgressText('Uploading image...');
+          const uploadedPath = await announcementImageService.uploadAnnouncementImage({
+            image: pendingImage,
+            announcementId: editId,
+            mosqueId: targetMosqueId,
+          });
+
+          setSaveProgressText('Saving announcement...');
+          try {
+            await announcementService.updateAnnouncement(editId, {
+              description_en: descEn,
+              description_ur: descUr,
+              mosque_id: targetMosqueId,
+              category_id: formCategoryId,
+              is_active: formIsActive,
+              image_path: uploadedPath,
+            });
+          } catch (dbErr) {
+            await announcementImageService
+              .deleteAnnouncementImage(uploadedPath, editId)
+              .catch((cleanupErr) =>
+                console.warn('[ManageAnnouncements] Failed to roll back uploaded image:', cleanupErr)
+              );
+            throw dbErr;
+          }
+
+          let previousCleanupFailed = false;
+          if (existingImagePath && existingImagePath !== uploadedPath) {
+            try {
+              await announcementImageService.deleteAnnouncementImage(existingImagePath, editId);
+            } catch (cleanupErr) {
+              previousCleanupFailed = true;
+              console.warn('[ManageAnnouncements] Old image cleanup failed:', cleanupErr);
+            }
+          }
+
+          triggerToast(
+            previousCleanupFailed
+              ? 'Announcement updated, but old image cleanup failed.'
+              : 'Announcement updated successfully.'
+          );
+        } else if (removeExistingImage && existingImagePath) {
+          setSaveProgressText('Removing image...');
+          await announcementService.updateAnnouncement(editId, {
+            description_en: descEn,
+            description_ur: descUr,
+            mosque_id: targetMosqueId,
+            category_id: formCategoryId,
+            is_active: formIsActive,
+            image_path: null,
+          });
+
+          let cleanupFailed = false;
+          try {
+            await announcementImageService.deleteAnnouncementImage(existingImagePath, editId);
+          } catch (cleanupErr) {
+            cleanupFailed = true;
+            console.warn('[ManageAnnouncements] Storage image removal failed:', cleanupErr);
+          }
+
+          triggerToast(
+            cleanupFailed
+              ? 'Announcement updated, but storage file cleanup failed.'
+              : 'Announcement updated successfully.'
+          );
+        } else {
+          setSaveProgressText('Saving announcement...');
+          await announcementService.updateAnnouncement(editId, {
+            description_en: descEn,
+            description_ur: descUr,
+            mosque_id: targetMosqueId,
+            category_id: formCategoryId,
+            is_active: formIsActive,
+          });
+          triggerToast('Announcement updated successfully.');
+        }
       } else {
-        await announcementService.createAnnouncement({
+        setSaveProgressText('Creating announcement...');
+        const created = await announcementService.createAnnouncement({
           mosque_id: targetMosqueId,
           category_id: formCategoryId,
           description_en: descEn,
@@ -455,18 +602,76 @@ export const ManageAnnouncementsScreen: React.FC = () => {
           created_by: userId,
           is_active: formIsActive,
         });
+
+        if (pendingImage) {
+          let uploadedPath: string | null = null;
+          try {
+            setSaveProgressText('Uploading image...');
+            uploadedPath = await announcementImageService.uploadAnnouncementImage({
+              image: pendingImage,
+              announcementId: created.id,
+              mosqueId: created.mosque_id ?? targetMosqueId,
+            });
+
+            setSaveProgressText('Saving image...');
+            await announcementService.updateAnnouncement(created.id, {
+              image_path: uploadedPath,
+            });
+          } catch (imgErr: any) {
+            if (uploadedPath) {
+              await announcementImageService
+                .deleteAnnouncementImage(uploadedPath, created.id)
+                .catch((cleanupErr) =>
+                  console.warn('[ManageAnnouncements] Failed to clean up image after link failure:', cleanupErr)
+                );
+            }
+            // Switch modal to edit mode for the created record so retrying does not create a duplicate
+            setEditMode(true);
+            setEditId(created.id);
+            setExistingImagePath(null);
+            setFormCreatedAt(created.created_at || null);
+            const msg = imgErr?.message || 'Image upload failed.';
+            setImageError(msg);
+            setFormError(`Announcement was created, but image upload failed: ${msg}`);
+            loadData();
+            return;
+          }
+        }
+
         triggerToast('Announcement created successfully.');
       }
 
-      closeModal();
+      setShowModal(false);
+      setShowMosquePicker(false);
+      setPendingImage(null);
+      setRemoveExistingImage(false);
+      setImageError(null);
+      setSaveProgressText(null);
       loadData();
     } catch (err: any) {
       console.error('Failed to save announcement:', err);
-      setFormError(err?.message || 'Failed to save announcement.');
+      const errMsg = err?.message || 'Failed to save announcement.';
+      setFormError(errMsg);
     } finally {
       setSaving(false);
+      setSaveProgressText(null);
     }
-  }, [formDescriptionEn, formDescriptionUr, formMosqueId, formCategoryId, formIsActive, editMode, editId, userRole, adminMosque, triggerToast, closeModal, loadData]);
+  }, [
+    formDescriptionEn,
+    formDescriptionUr,
+    formMosqueId,
+    formCategoryId,
+    formIsActive,
+    editMode,
+    editId,
+    userRole,
+    adminMosque,
+    pendingImage,
+    removeExistingImage,
+    existingImagePath,
+    triggerToast,
+    loadData,
+  ]);
 
   const handleEdit = useCallback((item: any) => {
     openEditModal(item);
@@ -487,7 +692,7 @@ export const ManageAnnouncementsScreen: React.FC = () => {
     setConfirm({
       visible: true,
       announcementId: item.id,
-      announcementTitle: item.title,
+      announcementTitle: item.description_en || item.title || 'Announcement',
     });
   }, []);
 
@@ -496,8 +701,12 @@ export const ManageAnnouncementsScreen: React.FC = () => {
     setActionLoading(true);
 
     try {
-      await announcementService.deleteAnnouncement(confirm.announcementId);
-      triggerToast('Announcement deleted successfully.');
+      const result = await announcementService.deleteAnnouncement(confirm.announcementId);
+      triggerToast(
+        result?.imageCleanupFailed
+          ? 'Announcement deleted, but storage image cleanup failed.'
+          : 'Announcement deleted successfully.'
+      );
       setConfirm({ visible: false, announcementId: null, announcementTitle: '' });
       closeModal();
       loadData();
@@ -640,6 +849,10 @@ export const ManageAnnouncementsScreen: React.FC = () => {
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={6}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
           }
@@ -835,7 +1048,74 @@ export const ManageAnnouncementsScreen: React.FC = () => {
                 textAlignVertical="top"
               />
 
-              {/* 5. Active Status Toggle */}
+              {/* 5. Optional Announcement Image */}
+              <Text style={styles.detailLabel}>Image (Optional)</Text>
+              {modalPreviewUri ? (
+                <View style={styles.imagePreviewWrapper}>
+                  <Image
+                    source={{ uri: modalPreviewUri }}
+                    style={[styles.imagePreview, { aspectRatio: previewAspectRatio }]}
+                    resizeMode="contain"
+                    onLoad={(e) => {
+                      const src = e?.nativeEvent?.source;
+                      if (src?.width && src?.height && src.height > 0) {
+                        setPreviewAspectRatio(src.width / src.height);
+                      }
+                    }}
+                  />
+                  <View style={styles.imagePreviewActions}>
+                    <TouchableOpacity
+                      style={styles.imageActionBtn}
+                      onPress={handlePickImage}
+                      activeOpacity={0.75}
+                      disabled={saving || pickingImage}
+                    >
+                      {pickingImage ? (
+                        <ActivityIndicator size="small" color={colors.primary} />
+                      ) : (
+                        <>
+                          <RefreshCw size={14} color={colors.primary} />
+                          <Text style={styles.imageActionBtnText}>Replace</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.imageActionBtn, styles.imageRemoveBtn]}
+                      onPress={handleRemoveImage}
+                      activeOpacity={0.75}
+                      disabled={saving || pickingImage}
+                    >
+                      <Trash2 size={14} color={colors.danger} />
+                      <Text style={styles.imageRemoveBtnText}>Remove</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={styles.imageUploadArea}
+                  onPress={handlePickImage}
+                  activeOpacity={0.75}
+                  disabled={saving || pickingImage}
+                >
+                  {pickingImage ? (
+                    <View style={styles.imageUploadAreaContent}>
+                      <ActivityIndicator size="small" color={colors.primary} />
+                      <Text style={styles.imageUploadAreaHint}>Opening gallery...</Text>
+                    </View>
+                  ) : (
+                    <View style={styles.imageUploadAreaContent}>
+                      <Camera size={26} color={colors.primary} />
+                      <Text style={styles.imageUploadAreaTitle}>Tap to attach announcement image</Text>
+                      <Text style={styles.imageUploadAreaHint}>JPEG, PNG, WebP • Max 5 MB</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              )}
+              {imageError ? (
+                <Text style={styles.imageErrorText}>✕ {imageError}</Text>
+              ) : null}
+
+              {/* 6. Active Status Toggle */}
               <View style={styles.activeToggleRow}>
                 <View style={{ flex: 1, marginRight: spacing.sm }}>
                   <Text style={styles.detailLabel}>Active Status</Text>
@@ -847,6 +1127,13 @@ export const ManageAnnouncementsScreen: React.FC = () => {
                   thumbColor={formIsActive ? colors.primary : colors.light.textMuted}
                 />
               </View>
+
+              {saving && saveProgressText ? (
+                <View style={styles.saveProgressBanner}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.saveProgressText}>{saveProgressText}</Text>
+                </View>
+              ) : null}
 
               {/* Date of Creation (Edit Mode only) */}
               {editMode && formCreatedAt ? (
@@ -2059,6 +2346,107 @@ const styles = StyleSheet.create({
     opacity: 0.9,
     backgroundColor: 'rgba(15, 107, 115, 0.04)',
     borderColor: 'rgba(15, 107, 115, 0.3)',
+  },
+
+  // Image Picker & Preview
+  imageUploadArea: {
+    borderWidth: 1.5,
+    borderColor: colors.light.inputBorder,
+    borderStyle: 'dashed',
+    borderRadius: spacing.borderRadiusMd,
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15, 107, 115, 0.03)',
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  imageUploadAreaContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  imageUploadAreaTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: '600',
+    color: colors.primary,
+    textAlign: 'center',
+  },
+  imageUploadAreaHint: {
+    fontSize: typography.sizes.xs,
+    color: colors.light.textMuted,
+    textAlign: 'center',
+  },
+  imagePreviewWrapper: {
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+    borderRadius: spacing.borderRadiusMd,
+    borderWidth: 1,
+    borderColor: colors.light.border,
+    overflow: 'hidden',
+    backgroundColor: '#F8FAFC',
+  },
+  imagePreview: {
+    width: '100%',
+    backgroundColor: '#EEF6F8',
+  },
+  imagePreviewActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    padding: spacing.sm,
+    backgroundColor: colors.light.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.light.border,
+  },
+  imageActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: spacing.borderRadiusSm,
+    backgroundColor: 'rgba(15, 107, 115, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(15, 107, 115, 0.25)',
+  },
+  imageActionBtnText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  imageRemoveBtn: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  imageRemoveBtnText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '700',
+    color: colors.danger,
+  },
+  imageErrorText: {
+    fontSize: typography.sizes.xs,
+    color: colors.danger,
+    fontWeight: '600',
+    marginTop: -spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  saveProgressBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: spacing.borderRadiusSm,
+    backgroundColor: 'rgba(15, 107, 115, 0.08)',
+    marginBottom: spacing.sm,
+  },
+  saveProgressText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '600',
+    color: colors.primary,
   },
 });
 

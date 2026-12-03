@@ -25,7 +25,9 @@ import { colors, spacing, typography } from '../../theme';
 import { useApp } from '../../context/AppContext';
 import { usePrayerTimes } from '../../hooks/usePrayerTimes';
 import { fetchPrayerTimes, PrayerTimesResult } from '../../services/prayerTimesService';
-import { announcementService, Announcement } from '../../services/announcementService';
+import { Announcement } from '../../services/announcementService';
+import { useMosqueAnnouncementsQuery } from '../../queries/useAnnouncementsQueries';
+import { AnnouncementImage } from '../announcements/AnnouncementImage';
 import {
   FajrIcon,
   ShuruqIcon,
@@ -137,7 +139,7 @@ interface MosqueAnnouncementCardProps {
   isRtl: boolean;
 }
 
-export const MosqueAnnouncementCard: React.FC<MosqueAnnouncementCardProps> = ({ item, isRtl }) => {
+export const MosqueAnnouncementCard: React.FC<MosqueAnnouncementCardProps> = memo(({ item, isRtl }) => {
   const [isExpanded, setIsExpanded] = useState(false);
 
   const englishText = item.description_en || item.description || '';
@@ -165,6 +167,10 @@ export const MosqueAnnouncementCard: React.FC<MosqueAnnouncementCardProps> = ({ 
             {isRtl ? (item.category_name_ur || item.category_name) : (item.category_name_en || item.category_name)}
           </Text>
         </View>
+      ) : null}
+
+      {item.image_path ? (
+        <AnnouncementImage imagePath={item.image_path} variant="compact" isRtl={isRtl} />
       ) : null}
 
       <Text
@@ -202,7 +208,7 @@ export const MosqueAnnouncementCard: React.FC<MosqueAnnouncementCardProps> = ({ 
       </View>
     </View>
   );
-};
+});
 
 // ─── MosqueBottomSheet ─────────────────────────────────────────────────────────
 export interface MosqueBottomSheetProps {
@@ -228,26 +234,12 @@ export const MosqueBottomSheet = memo(
     const [offsetCache, setOffsetCache] = useState<Record<number, PrayerTimesResult>>({});
     const [loadingTimings, setLoadingTimings] = useState(false);
 
-    const [announcements, setAnnouncements] = useState<Announcement[]>([]);
-    const [loadingAnnouncements, setLoadingAnnouncements] = useState(false);
-
-    // Fetch announcements for this mosque
-    useEffect(() => {
-      if (!mosque?.id) return;
-      setLoadingAnnouncements(true);
-      announcementService
-        .fetchAnnouncementsByMosque(mosque.id)
-        .then((data) => {
-          setAnnouncements(data || []);
-        })
-        .catch((err) => {
-          console.warn('[MosqueBottomSheet] fetch announcements error:', err);
-          setAnnouncements([]);
-        })
-        .finally(() => {
-          setLoadingAnnouncements(false);
-        });
-    }, [mosque?.id]);
+    const {
+      data: announcements = [],
+      isLoading: loadingAnnouncements,
+    } = useMosqueAnnouncementsQuery(mosque?.id, {
+      enabled: activeTab === 'announcements',
+    });
 
     const masjidLat = mosque.latitude;
     const masjidLng = mosque.longitude;

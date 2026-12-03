@@ -1,14 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, memo } from 'react';
 import {
   View,
   StyleSheet,
-  ScrollView,
+  FlatList,
   TouchableOpacity,
   ImageBackground,
   Platform,
-  ActivityIndicator,
   RefreshControl,
-  StatusBar,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -21,6 +19,7 @@ import { usePublicAnnouncementsQuery } from '../../queries/useAnnouncementsQueri
 import { onlineManager } from '@tanstack/react-query';
 import { EmptyState } from '../../components/common/EmptyState';
 import { LoadingState } from '../../components/common/LoadingState';
+import { AnnouncementImage } from '../../components/announcements/AnnouncementImage';
 import { useNotifications } from '../../context/NotificationContext';
 
 // ── Back Arrow SVG matching SettingsScreen ──────────────────────────────────
@@ -36,7 +35,7 @@ interface AnnouncementCardProps {
   isRtl: boolean;
 }
 
-const AnnouncementItemCard: React.FC<AnnouncementCardProps> = ({ item, isRtl }) => {
+const AnnouncementItemCard: React.FC<AnnouncementCardProps> = memo(({ item, isRtl }) => {
   const { markRecordAsRead } = useNotifications();
   const [showEnglish, setShowEnglish] = useState(!isRtl);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -75,6 +74,11 @@ const AnnouncementItemCard: React.FC<AnnouncementCardProps> = ({ item, isRtl }) 
 
   return (
     <View style={styles.cardContainer}>
+      {/* Optional Announcement Image */}
+      {item.image_path ? (
+        <AnnouncementImage imagePath={item.image_path} variant="card" isRtl={isRtl} />
+      ) : null}
+
       {/* Announcement Body Content - Left aligned for English, Right aligned for Urdu */}
       <Text
         style={[
@@ -135,7 +139,7 @@ const AnnouncementItemCard: React.FC<AnnouncementCardProps> = ({ item, isRtl }) 
       </View>
     </View>
   );
-};
+});
 
 // ── Main Screen ─────────────────────────────────────────────────────────────
 export interface CategoryAnnouncementsScreenProps {
@@ -224,6 +228,15 @@ export const CategoryAnnouncementsScreen: React.FC<CategoryAnnouncementsScreenPr
 
   const categoryDisplayName = isRtl && categoryNameUr ? categoryNameUr : categoryNameEn;
 
+  const renderAnnouncementItem = useCallback(
+    ({ item }: { item: Announcement }) => (
+      <AnnouncementItemCard item={item} isRtl={isRtl} />
+    ),
+    [isRtl]
+  );
+
+  const keyExtractor = useCallback((item: Announcement) => item.id, []);
+
   return (
     <ImageBackground
       source={require('../../../assets/background_image_vertical.png')}
@@ -251,69 +264,69 @@ export const CategoryAnnouncementsScreen: React.FC<CategoryAnnouncementsScreenPr
       </View>
 
       {/* ── Main Content Area ── */}
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom, 20) + 85 },
-        ]}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FFFFFF" />
-        }
-      >
-        {loading && !refreshing && dbAnnouncements.length === 0 ? (
-          <View style={styles.loadingContainer}>
-            <LoadingState message={isRtl ? 'اعلانات لوڈ ہو رہے ہیں...' : 'Loading announcements...'} color="#FFFFFF" />
-          </View>
-        ) : dbAnnouncements.length === 0 ? (
-          <View style={styles.emptyContainer}>
-            {isOfflineNoCache ? (
-              <EmptyState
-                isOffline
-                title={isRtl ? 'انٹرنیٹ دستیاب نہیں ہے' : 'Internet Unavailable'}
-                description={
-                  isRtl
-                    ? 'آپ آف لائن ہیں اور ابھی تک کوئی کیشڈ ڈیٹا موجود نہیں ہے۔ انٹرنیٹ سے رابطہ کریں۔'
-                    : 'You are offline and no cached data is available yet. Please connect to the internet.'
-                }
-                onRetry={onRefresh}
-                retryLabel={isRtl ? 'دوبارہ کوشش کریں' : 'Retry'}
-              />
-            ) : isNetworkError ? (
-              <EmptyState
-                title={isRtl ? 'نیٹ ورک کی خرابی' : 'Network Error'}
-                description={
-                  isRtl
-                    ? 'اعلان لوڈ کرنے میں ناکامی۔ براہ کرم اپنا انٹرنیٹ کنکشن چیک کریں۔'
-                    : 'Unable to load announcements. Please check your internet connection.'
-                }
-                onRetry={onRefresh}
-                retryLabel={isRtl ? 'دوبارہ کوشش کریں' : 'Retry'}
-              />
-            ) : (
-              <EmptyState
-                title={isRtl ? 'کوئی اعلان موجود نہیں ہے' : 'No Announcements Found'}
-                description={
-                  isRtl
-                    ? 'اس زمرے کے لیے فی الحال کوئی فعال اعلان دستیاب نہیں ہے۔'
-                    : `There are currently no active announcements in ${categoryDisplayName}.`
-                }
-                onRetry={onRefresh}
-                retryLabel={isRtl ? 'دوبارہ لوڈ کریں' : 'Refresh'}
-              />
-            )}
-          </View>
-        ) : (
-          dbAnnouncements.map((item) => (
-            <AnnouncementItemCard
-              key={item.id}
-              item={item}
-              isRtl={isRtl}
-            />
-          ))
-        )}
-      </ScrollView>
+      {loading && !refreshing && dbAnnouncements.length === 0 ? (
+        <View style={styles.loadingContainer}>
+          <LoadingState message={isRtl ? 'اعلانات لوڈ ہو رہے ہیں...' : 'Loading announcements...'} color="#FFFFFF" />
+        </View>
+      ) : (
+        <FlatList
+          style={styles.scrollView}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, 20) + 85 },
+          ]}
+          data={dbAnnouncements}
+          keyExtractor={keyExtractor}
+          renderItem={renderAnnouncementItem}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FFFFFF" />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              {isOfflineNoCache ? (
+                <EmptyState
+                  isOffline
+                  title={isRtl ? 'انٹرنیٹ دستیاب نہیں ہے' : 'Internet Unavailable'}
+                  description={
+                    isRtl
+                      ? 'آپ آف لائن ہیں اور ابھی تک کوئی کیشڈ ڈیٹا موجود نہیں ہے۔ انٹرنیٹ سے رابطہ کریں۔'
+                      : 'You are offline and no cached data is available yet. Please connect to the internet.'
+                  }
+                  onRetry={onRefresh}
+                  retryLabel={isRtl ? 'دوبارہ کوشش کریں' : 'Retry'}
+                />
+              ) : isNetworkError ? (
+                <EmptyState
+                  title={isRtl ? 'نیٹ ورک کی خرابی' : 'Network Error'}
+                  description={
+                    isRtl
+                      ? 'اعلان لوڈ کرنے میں ناکامی۔ براہ کرم اپنا انٹرنیٹ کنکشن چیک کریں۔'
+                      : 'Unable to load announcements. Please check your internet connection.'
+                  }
+                  onRetry={onRefresh}
+                  retryLabel={isRtl ? 'دوبارہ کوشش کریں' : 'Retry'}
+                />
+              ) : (
+                <EmptyState
+                  title={isRtl ? 'کوئی اعلان موجود نہیں ہے' : 'No Announcements Found'}
+                  description={
+                    isRtl
+                      ? 'اس زمرے کے لیے فی الحال کوئی فعال اعلان دستیاب نہیں ہے۔'
+                      : `There are currently no active announcements in ${categoryDisplayName}.`
+                  }
+                  onRetry={onRefresh}
+                  retryLabel={isRtl ? 'دوبارہ لوڈ کریں' : 'Refresh'}
+                />
+              )}
+            </View>
+          }
+        />
+      )}
     </ImageBackground>
   );
 };

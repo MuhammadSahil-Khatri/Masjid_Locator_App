@@ -1,10 +1,9 @@
 import React from 'react';
-import { View, StyleSheet, TouchableOpacity, Animated, Dimensions } from 'react-native';
+import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { Text } from '../components/ui/Text';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../hooks/useAuth';
 import { colors } from '../theme';
-import { AppScreen } from './types';
 import { useNavigation } from './NavigationContext';
 import { useSystemBars, getScreenBgColor } from '../hooks/useSystemBars';
 import { HomeScreen } from '../screens/Home/HomeScreen';
@@ -38,129 +37,10 @@ import { AssignedMosqueScreen } from '../screens/SuperAdmin/AssignedMosqueScreen
 import { LinearGradient } from 'expo-linear-gradient';
 import { HomeIcon, AnnouncementIcon, MapIcon, MasjidIcon, SupplicationIcon, SettingsIcon } from './NavbarIcons';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-
 export const MainNavigator: React.FC = () => {
   const { currentScreen, params, navigate } = useNavigation();
   const { highContrast: isDark, isRtl, translations } = useApp();
   const currentTheme = colors.light;
-
-  // Slide animation between Notifications screen and Detail screens
-  const [transitionState, setTransitionState] = React.useState<{
-    activeScreen: AppScreen;
-    activeParams: any;
-    prevScreen: AppScreen | null;
-    prevParams: any;
-    direction: 'forward' | 'backward' | null;
-  }>({
-    activeScreen: currentScreen,
-    activeParams: params,
-    prevScreen: null,
-    prevParams: null,
-    direction: null,
-  });
-
-  const slideAnim = React.useRef(new Animated.Value(0)).current;
-  const prevScreenRef = React.useRef<AppScreen>(currentScreen);
-  const prevParamsRef = React.useRef<any>(params);
-
-  React.useEffect(() => {
-    const prev = prevScreenRef.current;
-    const prevP = prevParamsRef.current;
-
-    // Immediately update refs for the next transition
-    prevScreenRef.current = currentScreen;
-    prevParamsRef.current = params;
-
-    if (prev === currentScreen) {
-      return;
-    }
-
-    // 1. Notifications to/from Detail screens
-    const isPushNotifications =
-      prev === 'Notifications' &&
-      (currentScreen === 'HadithDetail' || currentScreen === 'AnnouncementDetail');
-    const isPopNotifications =
-      (prev === 'HadithDetail' || prev === 'AnnouncementDetail') &&
-      currentScreen === 'Notifications';
-
-    // 2. Announcements categories to/from CategoryAnnouncements
-    const isPushAnnouncements =
-      (prev === 'Announcement' || prev === 'Announcements' || prev === 'Home') &&
-      currentScreen === 'CategoryAnnouncements';
-    const isPopAnnouncements =
-      prev === 'CategoryAnnouncements' &&
-      (currentScreen === 'Announcement' || currentScreen === 'Announcements' || currentScreen === 'Home');
-
-    // 3. Duas categories to/from DuaList
-    const isPushDuas =
-      (prev === 'Supplication' || prev === 'Dua' || prev === 'Home') &&
-      (currentScreen === 'DuaList' || currentScreen === 'Duas');
-    const isPopDuas =
-      (prev === 'DuaList' || prev === 'Duas') &&
-      (currentScreen === 'Supplication' || currentScreen === 'Dua' || currentScreen === 'Home');
-
-    const isPush = isPushNotifications || isPushAnnouncements || isPushDuas;
-    const isPop = isPopNotifications || isPopAnnouncements || isPopDuas;
-
-    if (isPush) {
-      slideAnim.stopAnimation();
-      slideAnim.setValue(0);
-      setTransitionState({
-        activeScreen: currentScreen,
-        activeParams: params,
-        prevScreen: prev,
-        prevParams: prevP,
-        direction: 'forward',
-      });
-
-      Animated.timing(slideAnim, {
-        toValue: 1,
-        duration: 280,
-        useNativeDriver: true,
-      }).start(() => {
-        setTransitionState({
-          activeScreen: currentScreen,
-          activeParams: params,
-          prevScreen: null,
-          prevParams: null,
-          direction: null,
-        });
-      });
-    } else if (isPop) {
-      slideAnim.stopAnimation();
-      slideAnim.setValue(0);
-      setTransitionState({
-        activeScreen: currentScreen,
-        activeParams: params,
-        prevScreen: prev,
-        prevParams: prevP,
-        direction: 'backward',
-      });
-
-      Animated.timing(slideAnim, {
-        toValue: 1,
-        duration: 250,
-        useNativeDriver: true,
-      }).start(() => {
-        setTransitionState({
-          activeScreen: currentScreen,
-          activeParams: params,
-          prevScreen: null,
-          prevParams: null,
-          direction: null,
-        });
-      });
-    } else {
-      setTransitionState({
-        activeScreen: currentScreen,
-        activeParams: params,
-        prevScreen: null,
-        prevParams: null,
-        direction: null,
-      });
-    }
-  }, [currentScreen]);
 
   // Synchronize status bar and Android navigation bar with the active screen background
   const activeBgColor = getScreenBgColor(currentScreen, isDark);
@@ -194,8 +74,8 @@ export const MainNavigator: React.FC = () => {
   }, []);
 
   // Screen Dispatcher routing
-  const renderScreen = (screenToRender: AppScreen = currentScreen, screenParams: any = params) => {
-    switch (screenToRender) {
+  const renderScreen = () => {
+    switch (currentScreen) {
       case 'Home':
         return <HomeScreen />;
       case 'Hadees':
@@ -206,18 +86,18 @@ export const MainNavigator: React.FC = () => {
       case 'DuaList':
         return (
           <DuaListScreen
-            categoryId={screenParams?.categoryId}
-            categoryTitleEn={screenParams?.categoryTitleEn || screenParams?.titleEn}
-            categoryTitleUr={screenParams?.categoryTitleUr || screenParams?.titleUr}
+            categoryId={params?.categoryId}
+            categoryTitleEn={params?.categoryTitleEn || params?.titleEn}
+            categoryTitleUr={params?.categoryTitleUr || params?.titleUr}
           />
         );
       case 'Duas':
-        if (screenParams?.categoryId) {
+        if (params?.categoryId) {
           return (
             <DuaListScreen
-              categoryId={screenParams?.categoryId}
-              categoryTitleEn={screenParams?.categoryTitleEn || screenParams?.titleEn}
-              categoryTitleUr={screenParams?.categoryTitleUr || screenParams?.titleUr}
+              categoryId={params?.categoryId}
+              categoryTitleEn={params?.categoryTitleEn || params?.titleEn}
+              categoryTitleUr={params?.categoryTitleUr || params?.titleUr}
             />
           );
         }
@@ -228,9 +108,9 @@ export const MainNavigator: React.FC = () => {
       case 'CategoryAnnouncements':
         return (
           <CategoryAnnouncementsScreen
-            categoryId={screenParams?.categoryId}
-            categoryNameEn={screenParams?.categoryNameEn || screenParams?.categoryName}
-            categoryNameUr={screenParams?.categoryNameUr}
+            categoryId={params?.categoryId}
+            categoryNameEn={params?.categoryNameEn || params?.categoryName}
+            categoryNameUr={params?.categoryNameUr}
           />
         );
       case 'Search':
@@ -268,9 +148,9 @@ export const MainNavigator: React.FC = () => {
       case 'Notifications':
         return <NotificationsScreen />;
       case 'AnnouncementDetail':
-        return <AnnouncementDetailScreen id={screenParams?.id} />;
+        return <AnnouncementDetailScreen id={params?.id} />;
       case 'HadithDetail':
-        return <HadithDetailScreen id={screenParams?.id} />;
+        return <HadithDetailScreen id={params?.id} />;
       default:
         return <HomeScreen />;
     }
@@ -315,89 +195,7 @@ export const MainNavigator: React.FC = () => {
     <View style={[styles.container, { backgroundColor: currentTheme.background }]}>
       {/* Screen container */}
       <View style={styles.content}>
-        {transitionState.direction === null ? (
-          renderScreen(transitionState.activeScreen, transitionState.activeParams)
-        ) : transitionState.direction === 'forward' ? (
-          <View style={StyleSheet.absoluteFill}>
-            {/* Outgoing Notifications screen slides to the left */}
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  transform: [
-                    {
-                      translateX: slideAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [0, -SCREEN_WIDTH],
-                      }),
-                    },
-                  ],
-                },
-              ]}
-            >
-              {renderScreen(transitionState.prevScreen!, transitionState.prevParams)}
-            </Animated.View>
-
-            {/* Incoming Detail screen slides in from the right */}
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  transform: [
-                    {
-                      translateX: slideAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [SCREEN_WIDTH, 0],
-                      }),
-                    },
-                  ],
-                },
-              ]}
-            >
-              {renderScreen(transitionState.activeScreen, transitionState.activeParams)}
-            </Animated.View>
-          </View>
-        ) : (
-          <View style={StyleSheet.absoluteFill}>
-            {/* Incoming Notifications screen returns from the left */}
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  transform: [
-                    {
-                      translateX: slideAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [-SCREEN_WIDTH, 0],
-                      }),
-                    },
-                  ],
-                },
-              ]}
-            >
-              {renderScreen(transitionState.activeScreen, transitionState.activeParams)}
-            </Animated.View>
-
-            {/* Outgoing Detail screen slides out to the right */}
-            <Animated.View
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  transform: [
-                    {
-                      translateX: slideAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [0, SCREEN_WIDTH],
-                      }),
-                    },
-                  ],
-                },
-              ]}
-            >
-              {renderScreen(transitionState.prevScreen!, transitionState.prevParams)}
-            </Animated.View>
-          </View>
-        )}
+        {renderScreen()}
       </View>
 
       {/* Bottom Nav Bar */}
