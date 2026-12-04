@@ -50,11 +50,11 @@ export const typography = {
       bold: 'Amiri-Bold',
     },
     urdu: {
-      light: 'NotoNastaliqUrdu-Regular',
-      regular: 'NotoNastaliqUrdu-Regular',
-      medium: 'NotoNastaliqUrdu-Medium',
-      semibold: 'NotoNastaliqUrdu-SemiBold',
-      bold: 'NotoNastaliqUrdu-Bold',
+      light: 'NotoNaskhArabic-Regular',
+      regular: 'NotoNaskhArabic-Regular',
+      medium: 'NotoNaskhArabic-Medium',
+      semibold: 'NotoNaskhArabic-SemiBold',
+      bold: 'NotoNaskhArabic-Bold',
     },
     amiri: {
       regular: 'Amiri-Regular',

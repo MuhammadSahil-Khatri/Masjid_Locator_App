@@ -11,6 +11,8 @@ import { AnnouncementsScreen } from '../screens/Announcements/AnnouncementsScree
 import { CategoryAnnouncementsScreen } from '../screens/Announcements/CategoryAnnouncementsScreen';
 import { SearchScreen } from '../screens/Search/SearchScreen';
 import { NearestMosquesScreen } from '../screens/Masjids/NearestMosquesScreen';
+import { AllMasjidsScreen } from '../screens/Masjids/AllMasjidsScreen';
+import { AreaWiseMasjidsScreen } from '../screens/Masjids/AreaWiseMasjidsScreen';
 import { SettingsScreen } from '../screens/Settings/SettingsScreen';
 import { ChangePasswordScreen } from '../screens/Settings/ChangePasswordScreen';
 import { EditProfileScreen } from '../screens/Settings/EditProfileScreen';
@@ -117,6 +119,10 @@ export const MainNavigator: React.FC = () => {
         return <SearchScreen />;
       case 'Masjids':
         return <NearestMosquesScreen />;
+      case 'AllMasjids':
+        return <AllMasjidsScreen />;
+      case 'AreaWiseMasjids':
+        return <AreaWiseMasjidsScreen />;
       case 'Settings':
         return <SettingsScreen />;
       case 'PrayerTimes':

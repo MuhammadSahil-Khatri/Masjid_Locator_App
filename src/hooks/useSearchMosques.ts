@@ -45,7 +45,7 @@ export function useSearchMosques(
       try {
         const { data, error: detailsError } = await supabase
           .from('mosques')
-          .select('id, name, address, city, latitude, longitude, image_url, is_active')
+          .select('id, name, name_ur, address, address_ur, city, city_ur, area, area_ur, latitude, longitude, image_url, is_active')
           .eq('id', id)
           .single();
 

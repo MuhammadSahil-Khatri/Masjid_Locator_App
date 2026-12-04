@@ -6,8 +6,13 @@
 export interface SearchMosque {
   id: string;
   name: string;
+  name_ur?: string | null;
   address: string;
+  address_ur?: string | null;
   city: string;
+  city_ur?: string | null;
+  area?: string | null;
+  area_ur?: string | null;
   latitude: number;
   longitude: number;
   image_url: string | null;
@@ -19,8 +24,13 @@ export interface SearchMosque {
 export interface MosqueDetails {
   id: string;
   name: string;
+  name_ur?: string | null;
   address: string;
+  address_ur?: string | null;
   city: string;
+  city_ur?: string | null;
+  area?: string | null;
+  area_ur?: string | null;
   latitude: number;
   longitude: number;
   image_url: string | null;

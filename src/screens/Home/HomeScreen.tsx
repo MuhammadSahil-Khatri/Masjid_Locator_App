@@ -32,6 +32,8 @@ import {
 } from '../../components/icons/HomeActionIcons';
 import { AnnouncementCard } from '../../components/cards/AnnouncementCard';
 import { NotificationBell } from '../../components/notifications/NotificationBell';
+import { Compass, MapPin } from 'lucide-react-native';
+import { MasjidIcon } from '../../navigation/NavbarIcons';
 import {
   ANNOUNCEMENT_CATEGORIES,
   type AnnouncementCategory,
@@ -213,6 +215,33 @@ export const HomeScreen: React.FC = () => {
 
   // First 3 categories for the home section
   const homeCategories = categories.slice(0, 3);
+
+  const directoryOptions = useMemo(
+    () => [
+      {
+        key: 'all-masjids',
+        screen: 'AllMasjids' as const,
+        titleEn: 'All Masjids',
+        titleUr: 'تمام مساجد',
+        renderIcon: () => <MasjidIcon size={38} color="#FAFEFF" />,
+      },
+      {
+        key: 'nearby-masjids',
+        screen: 'Masjids' as const,
+        titleEn: 'Nearby Masjids',
+        titleUr: 'نزدیکی مساجد',
+        renderIcon: () => <Compass size={38} color="#FAFEFF" strokeWidth={1.8} />,
+      },
+      {
+        key: 'areawise-masjids',
+        screen: 'AreaWiseMasjids' as const,
+        titleEn: 'Area-wise Masjids',
+        titleUr: 'علاقہ وار مساجد',
+        renderIcon: () => <MapPin size={38} color="#FAFEFF" strokeWidth={1.8} />,
+      },
+    ],
+    []
+  );
 
   const actionTileWidth = (screenWidth - 132) / 4;
 
@@ -475,6 +504,33 @@ export const HomeScreen: React.FC = () => {
                 id={item.id}
                 title={isRtl ? (item.name_ur || item.name_en || '') : (item.name_en || '')}
                 onPress={() => handleCategoryPress(item)}
+                isRtl={isRtl}
+              />
+            ))}
+          </View>
+        </View>
+
+        {/* ── MASJID DIRECTORY SECTION ── */}
+        <View style={[styles.announcementSection, styles.directorySectionSpacing]}>
+          <View style={[styles.announcementHeader, isRtl && { flexDirection: 'row-reverse' }]}>
+            <Text
+              urdu={isRtl}
+              style={[
+                styles.announcementSectionTitle,
+                isRtl && { marginLeft: 0, marginRight: 10, textAlign: 'right' },
+              ]}
+            >
+              {isRtl ? 'مساجد ڈائریکٹری' : 'Masjid Directory'}
+            </Text>
+          </View>
+
+          <View style={styles.announcementList}>
+            {directoryOptions.map((option) => (
+              <AnnouncementCard
+                key={option.key}
+                id={option.key}
+                title={isRtl ? option.titleUr : option.titleEn}
+                onPress={() => navigate(option.screen)}
                 isRtl={isRtl}
               />
             ))}
@@ -759,6 +815,16 @@ const styles = StyleSheet.create({
   },
   announcementList: {
     width: '100%',
+  },
+
+  /* Masjid Directory Section */
+  directorySectionSpacing: {
+    marginTop: 12,
+  },
+  directoryIconWrapper: {
+    marginRight: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   /* Refresh Loading Overlay */

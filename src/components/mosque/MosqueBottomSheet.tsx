@@ -13,6 +13,7 @@ import {
   Platform,
   ScrollView,
   Image,
+  ImageLoadEvent,
   Share,
   Linking,
 } from 'react-native';
@@ -174,6 +175,7 @@ export const MosqueAnnouncementCard: React.FC<MosqueAnnouncementCardProps> = mem
       ) : null}
 
       <Text
+        urdu={isUrduText}
         style={[
           styles.sheetAnnounceBodyText,
           isUrduText ? styles.sheetAnnounceBodyUrdu : styles.sheetAnnounceBodyEnglish,
@@ -210,6 +212,10 @@ export const MosqueAnnouncementCard: React.FC<MosqueAnnouncementCardProps> = mem
   );
 });
 
+// ─── Mosque Header Image Aspect Cache ─────────────────────────────────────────
+const mosqueImageAspectRatioCache = new Map<string, number>();
+const DEFAULT_MOSQUE_IMAGE_ASPECT_RATIO = 4 / 3;
+
 // ─── MosqueBottomSheet ─────────────────────────────────────────────────────────
 export interface MosqueBottomSheetProps {
   mosque: any;
@@ -222,6 +228,63 @@ export interface MosqueBottomSheetProps {
 export const MosqueBottomSheet = memo(
   ({ mosque, isRtl, theme, onOpenMaps, onClose }: MosqueBottomSheetProps) => {
     const { language } = useApp();
+    const isUrdu = language === 'ur' || isRtl;
+
+    const headerImageUrl = mosque?.image_url?.trim() || null;
+    const [headerImageStatus, setHeaderImageStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+    const [headerImageAspectRatio, setHeaderImageAspectRatio] = useState<number>(() =>
+      headerImageUrl
+        ? (mosqueImageAspectRatioCache.get(headerImageUrl) ?? DEFAULT_MOSQUE_IMAGE_ASPECT_RATIO)
+        : DEFAULT_MOSQUE_IMAGE_ASPECT_RATIO
+    );
+
+    useEffect(() => {
+      if (headerImageUrl) {
+        setHeaderImageStatus('loading');
+        setHeaderImageAspectRatio(
+          mosqueImageAspectRatioCache.get(headerImageUrl) ?? DEFAULT_MOSQUE_IMAGE_ASPECT_RATIO
+        );
+      }
+    }, [headerImageUrl]);
+
+    const handleHeaderImageLoad = (event: ImageLoadEvent) => {
+      if (!headerImageUrl) return;
+      const source = event?.nativeEvent?.source;
+      if (source?.width && source?.height && source.height > 0) {
+        const naturalRatio = source.width / source.height;
+        mosqueImageAspectRatioCache.set(headerImageUrl, naturalRatio);
+        setHeaderImageAspectRatio(naturalRatio);
+      } else if (!mosqueImageAspectRatioCache.has(headerImageUrl)) {
+        Image.getSize(
+          headerImageUrl,
+          (w, h) => {
+            if (w > 0 && h > 0) {
+              const naturalRatio = w / h;
+              mosqueImageAspectRatioCache.set(headerImageUrl, naturalRatio);
+              setHeaderImageAspectRatio(naturalRatio);
+            }
+          },
+          () => {}
+        );
+      }
+      setHeaderImageStatus('loaded');
+    };
+
+    const urduName = mosque.name_ur?.trim() || '';
+    const urduAddress = mosque.address_ur?.trim() || '';
+    const urduCity = mosque.city_ur?.trim() || '';
+
+    const showUrduName = isUrdu && urduName.length > 0;
+    const showUrduAddress = isUrdu && urduAddress.length > 0;
+    const showUrduCity = isUrdu && urduCity.length > 0;
+    const isLocationUrdu = showUrduAddress || showUrduCity;
+
+    const displayName = showUrduName ? urduName : (mosque.name || '');
+    const displayAddress = showUrduAddress ? urduAddress : (mosque.address || '');
+    const displayCity = showUrduCity ? urduCity : (mosque.city || '');
+    const locationText = [displayAddress, displayCity]
+      .filter(Boolean)
+      .join(isLocationUrdu ? '، ' : ', ');
     const {
       timings: todayTimings,
       hijriDate: todayHijriDate,
@@ -374,8 +437,11 @@ export const MosqueBottomSheet = memo(
 
     const handleShare = async () => {
       try {
+        const message = isUrdu
+          ? `${displayName}${locationText ? ` — ${locationText}` : ''}`
+          : `Check out ${displayName} located at ${displayAddress || displayCity}. Open in Mosque Locator App!`;
         await Share.share({
-          message: `Check out ${mosque.name} located at ${mosque.address}. Open in Mosque Locator App!`,
+          message,
         });
       } catch (error) {
         console.error(error);
@@ -386,24 +452,52 @@ export const MosqueBottomSheet = memo(
       <View style={styles.sheetWrapper}>
         <View style={styles.sheetScroll}>
           {/* Header Image if present */}
-          {mosque.image_url ? (
-            <View style={styles.sheetImageContainer}>
-              <Image source={{ uri: mosque.image_url }} style={styles.sheetImage} />
+          {headerImageUrl && headerImageStatus !== 'error' ? (
+            <View style={[styles.sheetImageContainer, { aspectRatio: headerImageAspectRatio }]}>
+              <Image
+                source={{ uri: headerImageUrl, cache: 'force-cache' }}
+                style={styles.sheetImage}
+                resizeMode="contain"
+                onLoad={handleHeaderImageLoad}
+                onError={() => setHeaderImageStatus('error')}
+              />
+              {headerImageStatus === 'loading' && (
+                <View style={styles.sheetImageLoadingOverlay}>
+                  <ActivityIndicator size="small" color="#03BECD" />
+                </View>
+              )}
               <LinearGradient
                 colors={['transparent', 'rgba(250, 254, 255, 0.5)', '#FAFEFF']}
                 style={styles.sheetImageGradient}
               />
               <View style={styles.overlaidTextContainer}>
-                <Text style={[styles.sheetTitleOverlaid, { color: theme.text }]} numberOfLines={2}>
-                  {mosque.name}
+                <Text
+                  urdu={showUrduName}
+                  style={[
+                    styles.sheetTitleOverlaid,
+                    { color: theme.text },
+                    showUrduName && styles.textRtl,
+                    showUrduName && styles.urduTitleOverlaid,
+                  ]}
+                  numberOfLines={2}
+                >
+                  {displayName}
                 </Text>
               </View>
             </View>
           ) : (
             <View style={styles.sheetNoImageHeader}>
               <View style={styles.noImageTextContainer}>
-                <Text style={[styles.sheetTitle, { color: theme.text }]}>
-                  {mosque.name}
+                <Text
+                  urdu={showUrduName}
+                  style={[
+                    styles.sheetTitle,
+                    { color: theme.text },
+                    showUrduName && styles.textRtl,
+                    showUrduName && styles.urduTitleLineHeight,
+                  ]}
+                >
+                  {displayName}
                 </Text>
               </View>
             </View>
@@ -425,7 +519,7 @@ export const MosqueBottomSheet = memo(
           <View style={styles.mosqueDetailsContainer}>
             {/* Direction Button */}
             <TouchableOpacity
-              style={styles.directionBtn}
+              style={[styles.directionBtn, isRtl ? { alignSelf: 'flex-end' } : { alignSelf: 'flex-start' }]}
               onPress={onOpenMaps}
               activeOpacity={0.8}
             >
@@ -433,8 +527,16 @@ export const MosqueBottomSheet = memo(
               <Text style={styles.directionBtnText}>{isRtl ? 'سمت' : 'Direction'}</Text>
             </TouchableOpacity>
 
-            <Text style={[styles.addressTextRedesigned, { color: theme.text }]}>
-              {`📍${mosque.address || ''}${mosque.city ? ', ' + mosque.city : ''}.`}
+            <Text
+              urdu={isLocationUrdu}
+              style={[
+                styles.addressTextRedesigned,
+                { color: theme.text },
+                isLocationUrdu && styles.textRtl,
+                isLocationUrdu && styles.urduAddressLineHeight,
+              ]}
+            >
+              {isLocationUrdu ? `📍 ${locationText}` : `📍${locationText ? `${locationText}.` : '.'}`}
             </Text>
 
             {/* Capacity Info if present */}
@@ -559,10 +661,22 @@ export const MosqueBottomSheet = memo(
                   </View>
                 ) : announcements.length === 0 ? (
                   <View style={styles.sheetAnnounceEmptyWrap}>
-                    <Text style={styles.sheetAnnounceEmptyTitle}>
+                    <Text
+                      urdu={isRtl}
+                      style={[
+                        styles.sheetAnnounceEmptyTitle,
+                        isRtl && styles.urduEmptyTitleLineHeight,
+                      ]}
+                    >
                       {isRtl ? 'کوئی اعلان موجود نہیں' : 'No Announcements'}
                     </Text>
-                    <Text style={styles.sheetAnnounceEmptySub}>
+                    <Text
+                      urdu={isRtl}
+                      style={[
+                        styles.sheetAnnounceEmptySub,
+                        isRtl && styles.urduEmptySubLineHeight,
+                      ]}
+                    >
                       {isRtl
                         ? 'اس مسجد کا فی الحال کوئی فعال اعلان دستیاب نہیں ہے۔'
                         : 'No active announcements available for this mosque.'}
@@ -600,18 +714,27 @@ const styles = StyleSheet.create({
   },
   sheetImageContainer: {
     width: '100%',
-    height: 300,
+    minHeight: 140,
+    backgroundColor: '#EEF6F8',
     overflow: 'hidden',
     position: 'relative',
-    display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
   },
   sheetImage: {
     width: '100%',
     height: '100%',
-    aspectRatio: 16 / 9,
-    resizeMode: 'stretch',
+  },
+  sheetImageLoadingOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#EEF6F8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
   },
   sheetImageGradient: {
     position: 'absolute',
@@ -640,7 +763,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.primary,
-    alignSelf: 'flex-start',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
@@ -885,7 +1007,7 @@ const styles = StyleSheet.create({
   },
   sheetAnnounceBodyUrdu: {
     fontSize: 14,
-    lineHeight: 22,
+    lineHeight: 32,
     textAlign: 'right',
   },
   sheetAnnounceFooterRow: {
@@ -944,5 +1066,25 @@ const styles = StyleSheet.create({
   },
   rowReverse: {
     flexDirection: 'row-reverse',
+  },
+  textRtl: {
+    textAlign: 'right',
+    writingDirection: 'rtl',
+  },
+  urduTitleLineHeight: {
+    lineHeight: 42,
+  },
+  urduTitleOverlaid: {
+    lineHeight: 42,
+    paddingRight: 0,
+  },
+  urduAddressLineHeight: {
+    lineHeight: 32,
+  },
+  urduEmptyTitleLineHeight: {
+    lineHeight: 32,
+  },
+  urduEmptySubLineHeight: {
+    lineHeight: 28,
   },
 });

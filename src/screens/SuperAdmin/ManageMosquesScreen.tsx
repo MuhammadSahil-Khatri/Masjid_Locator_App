@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import * as ImagePicker from 'expo-image-picker';
 import {
   View,
   Text,
@@ -41,6 +40,7 @@ import {
   ChevronDown,
   Camera,
   ChevronRight,
+  RefreshCw,
 } from 'lucide-react-native';
 import Svg, { Path } from 'react-native-svg';
 import { getDistance } from 'geolib';
@@ -50,6 +50,10 @@ import { useApp } from '../../context/AppContext';
 import { useNavigation } from '../../navigation/NavigationContext';
 import { useUserLocation } from '../../hooks/useUserLocation';
 import { mosqueService, MosqueWithAdmin, MosqueTag, MosqueRow } from '../../services/mosqueService';
+import {
+  announcementImageService,
+  SelectedAnnouncementImage,
+} from '../../services/announcementImageService';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -117,8 +121,12 @@ export const ManageMosquesScreen: React.FC = () => {
   const [editIsActive, setEditIsActive] = useState(true);
   const [editFormError, setEditFormError] = useState<string | null>(null);
   const [editImageError, setEditImageError] = useState<string | null>(null);
-  const [editImageSuccess, setEditImageSuccess] = useState<string | null>(null);
+  const [editPendingImage, setEditPendingImage] = useState<SelectedAnnouncementImage | null>(null);
+  const [editRemoveExistingImage, setEditRemoveExistingImage] = useState(false);
+  const [editPickingImage, setEditPickingImage] = useState(false);
+  const [editPreviewAspectRatio, setEditPreviewAspectRatio] = useState<number>(4 / 3);
   const [editSaving, setEditSaving] = useState(false);
+  const [editSaveProgressText, setEditSaveProgressText] = useState<string | null>(null);
 
   // Add modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -127,13 +135,13 @@ export const ManageMosquesScreen: React.FC = () => {
   const [addCity, setAddCity] = useState('');
   const [addLatitude, setAddLatitude] = useState('');
   const [addLongitude, setAddLongitude] = useState('');
-  const [addImageUrl, setAddImageUrl] = useState('');
+  const [addPendingImage, setAddPendingImage] = useState<SelectedAnnouncementImage | null>(null);
+  const [addPickingImage, setAddPickingImage] = useState(false);
+  const [addPreviewAspectRatio, setAddPreviewAspectRatio] = useState<number>(4 / 3);
   const [addFormError, setAddFormError] = useState<string | null>(null);
   const [addImageError, setAddImageError] = useState<string | null>(null);
-  const [addImageSuccess, setAddImageSuccess] = useState<string | null>(null);
   const [addSaving, setAddSaving] = useState(false);
-  const [addImageUploading, setAddImageUploading] = useState(false);
-  const [editImageUploading, setEditImageUploading] = useState(false);
+  const [addSaveProgressText, setAddSaveProgressText] = useState<string | null>(null);
 
   // Tag creation modal
   const [showTagModal, setShowTagModal] = useState(false);
@@ -288,35 +296,72 @@ export const ManageMosquesScreen: React.FC = () => {
 
   // ── Image Picker ─────────────────────────────────────────────────────────
 
-  const pickAndUploadImage = useCallback(async (): Promise<{ url: string | null; error: string | null }> => {
-    try {
-      // Request media library permissions
-      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-
-      if (!permissionResult.granted) {
-        return { url: null, error: 'Permission to access media library is required.' };
+  const handlePickImage = useCallback(
+    async (mode: 'add' | 'edit') => {
+      if (mode === 'add') {
+        if (addSaving || addPickingImage) return;
+        setAddPickingImage(true);
+        setAddImageError(null);
+        setAddFormError(null);
+      } else {
+        if (editSaving || editPickingImage) return;
+        setEditPickingImage(true);
+        setEditImageError(null);
+        setEditFormError(null);
       }
 
-      // Launch image picker
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: false,
-        quality: 0.8,
-      });
-
-      if (result.canceled || !result.assets || result.assets.length === 0) {
-        return { url: null, error: null };
+      try {
+        const result = await announcementImageService.pickAnnouncementImage();
+        if (result.error) {
+          if (mode === 'add') setAddImageError(result.error);
+          else setEditImageError(result.error);
+          return;
+        }
+        if (!result.canceled && result.asset) {
+          const ratio =
+            result.asset.width && result.asset.height && result.asset.height > 0
+              ? result.asset.width / result.asset.height
+              : 4 / 3;
+          if (mode === 'add') {
+            setAddPendingImage(result.asset);
+            setAddPreviewAspectRatio(ratio);
+          } else {
+            setEditPendingImage(result.asset);
+            setEditRemoveExistingImage(false);
+            setEditPreviewAspectRatio(ratio);
+          }
+        }
+      } finally {
+        if (mode === 'add') setAddPickingImage(false);
+        else setEditPickingImage(false);
       }
+    },
+    [addSaving, addPickingImage, editSaving, editPickingImage]
+  );
 
-      const selectedUri = result.assets[0].uri;
+  const handleRemoveImage = useCallback(
+    (mode: 'add' | 'edit') => {
+      if (mode === 'add') {
+        if (addSaving || addPickingImage) return;
+        setAddPendingImage(null);
+        setAddImageError(null);
+      } else {
+        if (editSaving || editPickingImage) return;
+        setEditPendingImage(null);
+        setEditImageError(null);
+        if (editImageUrl) {
+          setEditRemoveExistingImage(true);
+        }
+      }
+    },
+    [addSaving, addPickingImage, editSaving, editPickingImage, editImageUrl]
+  );
 
-      // Upload to Supabase storage
-      const uploadedUrl = await mosqueService.uploadMosqueImage(selectedUri);
-      return { url: uploadedUrl, error: null };
-    } catch (err: any) {
-      return { url: null, error: err?.message || 'Error picking/uploading image.' };
-    }
-  }, []);
+  const editPreviewUri = useMemo(() => {
+    if (editPendingImage?.uri) return editPendingImage.uri;
+    if (!editRemoveExistingImage && editImageUrl) return editImageUrl;
+    return null;
+  }, [editPendingImage, editRemoveExistingImage, editImageUrl]);
 
   // ── Detail/Edit Modal ────────────────────────────────────────────────────
 
@@ -328,22 +373,29 @@ export const ManageMosquesScreen: React.FC = () => {
     setEditLatitude(mosque.latitude?.toString() || '');
     setEditLongitude(mosque.longitude?.toString() || '');
     setEditImageUrl(mosque.image_url || '');
+    setEditPendingImage(null);
+    setEditRemoveExistingImage(false);
+    setEditPreviewAspectRatio(4 / 3);
     setEditIsActive(mosque.is_active);
     setEditFormError(null);
     setEditImageError(null);
-    setEditImageSuccess(null);
+    setEditSaveProgressText(null);
   }, []);
 
   const closeDetailModal = useCallback(() => {
+    if (editSaving || actionLoading) return;
     setDetailModal({ visible: false, mosque: null });
     setEditFormError(null);
     setEditImageError(null);
-    setEditImageSuccess(null);
-  }, []);
+    setEditPendingImage(null);
+    setEditRemoveExistingImage(false);
+    setEditSaveProgressText(null);
+  }, [editSaving, actionLoading]);
 
   const handleSaveEdit = useCallback(async () => {
     if (!detailModal.mosque) return;
     setEditFormError(null);
+    setEditImageError(null);
 
     const name = editName.trim();
     const address = editAddress.trim();
@@ -395,29 +447,54 @@ export const ManageMosquesScreen: React.FC = () => {
     }
 
     setEditSaving(true);
+    let newlyUploadedUrl: string | null = null;
+    const previousImageUrl = detailModal.mosque.image_url || null;
 
     try {
+      let nextImageUrl: string | null = editRemoveExistingImage ? null : (editImageUrl || null);
+
+      if (editPendingImage) {
+        setEditSaveProgressText('Uploading image...');
+        newlyUploadedUrl = await mosqueService.uploadMosqueImageAsset(editPendingImage);
+        nextImageUrl = newlyUploadedUrl;
+      }
+
+      setEditSaveProgressText(editRemoveExistingImage && !editPendingImage ? 'Removing image...' : 'Saving changes...');
+
       await mosqueService.updateMosque(detailModal.mosque.id, {
         name,
         address,
         city,
         latitude: lat,
         longitude: lng,
-        image_url: editImageUrl || null,
+        image_url: nextImageUrl,
         is_active: editIsActive,
         admin_id: detailModal.mosque.admin_id || null,
       });
 
-      closeDetailModal();
+      if ((editPendingImage || editRemoveExistingImage) && previousImageUrl && previousImageUrl !== nextImageUrl) {
+        await mosqueService.deleteMosqueImageByUrl(previousImageUrl);
+      }
+
+      setDetailModal({ visible: false, mosque: null });
+      setEditFormError(null);
+      setEditImageError(null);
+      setEditPendingImage(null);
+      setEditRemoveExistingImage(false);
+      setEditSaveProgressText(null);
       triggerToast('Mosque updated successfully.');
       // Refresh data
       loadData();
     } catch (err: any) {
+      if (newlyUploadedUrl) {
+        await mosqueService.deleteMosqueImageByUrl(newlyUploadedUrl);
+      }
       setEditFormError(err?.message || 'Failed to update mosque.');
     } finally {
       setEditSaving(false);
+      setEditSaveProgressText(null);
     }
-  }, [detailModal.mosque, editName, editAddress, editCity, editLatitude, editLongitude, editImageUrl, editIsActive, closeDetailModal, triggerToast, loadData]);
+  }, [detailModal.mosque, editName, editAddress, editCity, editLatitude, editLongitude, editImageUrl, editPendingImage, editRemoveExistingImage, editIsActive, triggerToast, loadData]);
 
   const handleDeleteFromDetail = useCallback(() => {
     if (!detailModal.mosque) return;
@@ -457,21 +534,28 @@ export const ManageMosquesScreen: React.FC = () => {
 
   // ── Add Mosque ───────────────────────────────────────────────────────────
 
-  const closeAddModal = useCallback(() => {
+  const resetAddForm = useCallback(() => {
     setShowAddModal(false);
     setAddFormError(null);
     setAddImageError(null);
-    setAddImageSuccess(null);
     setAddName('');
     setAddAddress('');
     setAddCity('');
     setAddLatitude('');
     setAddLongitude('');
-    setAddImageUrl('');
+    setAddPendingImage(null);
+    setAddPreviewAspectRatio(4 / 3);
+    setAddSaveProgressText(null);
   }, []);
+
+  const closeAddModal = useCallback(() => {
+    if (addSaving) return;
+    resetAddForm();
+  }, [addSaving, resetAddForm]);
 
   const handleAddMosque = useCallback(async () => {
     setAddFormError(null);
+    setAddImageError(null);
 
     const name = addName.trim();
     const address = addAddress.trim();
@@ -523,28 +607,43 @@ export const ManageMosquesScreen: React.FC = () => {
     }
 
     setAddSaving(true);
+    let uploadedImageUrl: string | null = null;
 
     try {
+      if (addPendingImage) {
+        setAddSaveProgressText('Uploading image...');
+        uploadedImageUrl = await mosqueService.uploadMosqueImageAsset(addPendingImage);
+      }
+
+      setAddSaveProgressText('Creating mosque...');
       await mosqueService.createMosque({
         name,
         address,
         city,
         latitude: lat,
         longitude: lng,
-        image_url: addImageUrl.trim() || null,
+        image_url: uploadedImageUrl,
         admin_id: null,
         is_active: true,
       });
 
-      closeAddModal();
+      resetAddForm();
       triggerToast('Mosque added successfully.');
       loadData();
     } catch (err: any) {
-      setAddFormError(err?.message || 'Failed to add mosque.');
+      if (uploadedImageUrl) {
+        await mosqueService.deleteMosqueImageByUrl(uploadedImageUrl);
+      }
+      const errMsg = err?.message || 'Failed to add mosque.';
+      if (addPendingImage && !uploadedImageUrl) {
+        setAddImageError(errMsg);
+      }
+      setAddFormError(errMsg);
     } finally {
       setAddSaving(false);
+      setAddSaveProgressText(null);
     }
-  }, [addName, addAddress, addCity, addLatitude, addLongitude, addImageUrl, closeAddModal, triggerToast, loadData]);
+  }, [addName, addAddress, addCity, addLatitude, addLongitude, addPendingImage, resetAddForm, triggerToast, loadData]);
 
   // ── Tag Creation ─────────────────────────────────────────────────────────
 
@@ -762,7 +861,11 @@ export const ManageMosquesScreen: React.FC = () => {
               <Text style={styles.detailModalTitle}>
                 {detailModal.mosque?.name || 'Mosque Details'}
               </Text>
-              <TouchableOpacity onPress={closeDetailModal} style={styles.detailCloseBtn}>
+              <TouchableOpacity
+                onPress={closeDetailModal}
+                style={styles.detailCloseBtn}
+                disabled={editSaving}
+              >
                 <X size={20} color={colors.light.text} />
               </TouchableOpacity>
             </View>
@@ -783,17 +886,13 @@ export const ManageMosquesScreen: React.FC = () => {
               persistentScrollbar={isKeyboardVisible}
               keyboardShouldPersistTaps="handled"
             >
-              {/* Image preview */}
-              {editImageUrl ? (
-                <Image source={{ uri: editImageUrl }} style={styles.detailImage} resizeMode="cover" />
-              ) : null}
-
               {/* Active toggle */}
               <View style={styles.detailToggleRow}>
                 <Text style={styles.detailLabel}>Active</Text>
                 <Switch
                   value={editIsActive}
                   onValueChange={setEditIsActive}
+                  disabled={editSaving}
                   trackColor={{ false: colors.light.border, true: colors.primaryLight }}
                   thumbColor={editIsActive ? colors.primary : colors.light.textMuted}
                 />
@@ -812,51 +911,25 @@ export const ManageMosquesScreen: React.FC = () => {
                 </View>
               </View>
 
-              {/* Image upload area - click to upload */}
-              <Text style={styles.detailLabel}>Image</Text>
-              <TouchableOpacity
-                style={styles.imageUploadArea}
-                onPress={async () => {
-                  setEditImageUploading(true);
-                  setEditImageError(null);
-                  setEditImageSuccess(null);
-                  const res = await pickAndUploadImage();
-                  if (res.url) {
-                    setEditImageUrl(res.url);
-                    setEditImageSuccess('Image uploaded successfully.');
-                  } else if (res.error) {
-                    setEditImageError(res.error);
-                  }
-                  setEditImageUploading(false);
-                }}
-                activeOpacity={0.7}
-                disabled={editImageUploading}
-              >
-                {editImageUploading ? (
-                  <View style={styles.imageUploadAreaContent}>
-                    <ActivityIndicator size="large" color={colors.primary} />
-                    <Text style={styles.imageUploadAreaText}>Uploading...</Text>
-                  </View>
-                ) : editImageUrl ? (
-                  <View style={styles.imageUploadAreaContent}>
-                    <Image source={{ uri: editImageUrl }} style={styles.uploadPreviewImage} resizeMode="cover" />
-                    <Text style={styles.imageUploadAreaChangeText}>Tap to change image</Text>
-                  </View>
-                ) : (
-                  <View style={styles.imageUploadAreaContent}>
-                    <Camera size={32} color={colors.primary} />
-                    <Text style={styles.imageUploadAreaTitle}>Click to upload mosque image</Text>
-                    <Text style={styles.imageUploadAreaHint}>JPEG, PNG accepted</Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-              {editImageError ? (
-                <Text style={styles.adminErrorText}>✕ {editImageError}</Text>
-              ) : editImageSuccess ? (
-                <Text style={styles.adminVerifiedText}>✓ {editImageSuccess}</Text>
+              {/* Image upload area */}
+              <MosqueImagePicker
+                label="Image (Optional)"
+                previewUri={editPreviewUri}
+                aspectRatio={editPreviewAspectRatio}
+                onAspectRatioChange={setEditPreviewAspectRatio}
+                picking={editPickingImage}
+                saving={editSaving}
+                error={editImageError}
+                onPick={() => handlePickImage('edit')}
+                onRemove={() => handleRemoveImage('edit')}
+              />
+
+              {editSaving && editSaveProgressText ? (
+                <View style={styles.saveProgressBanner}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.saveProgressText}>{editSaveProgressText}</Text>
+                </View>
               ) : null}
-
-
 
               {/* Action buttons */}
               <View style={styles.detailActions}>
@@ -864,6 +937,7 @@ export const ManageMosquesScreen: React.FC = () => {
                   style={[styles.detailActionBtn, styles.deleteBtn]}
                   onPress={handleDeleteFromDetail}
                   activeOpacity={0.7}
+                  disabled={editSaving}
                 >
                   <Trash2 size={16} color="#ffffff" />
                   <Text style={styles.deleteBtnText}>Delete Mosque</Text>
@@ -906,7 +980,11 @@ export const ManageMosquesScreen: React.FC = () => {
           <View style={[styles.addModalContainer, isKeyboardVisible && styles.modalContainerWithKeyboard]}>
             <View style={styles.detailModalHeader}>
               <Text style={styles.detailModalTitle}>Add New Mosque</Text>
-              <TouchableOpacity onPress={closeAddModal} style={styles.detailCloseBtn}>
+              <TouchableOpacity
+                onPress={closeAddModal}
+                style={styles.detailCloseBtn}
+                disabled={addSaving}
+              >
                 <X size={20} color={colors.light.text} />
               </TouchableOpacity>
             </View>
@@ -973,56 +1051,31 @@ export const ManageMosquesScreen: React.FC = () => {
               </View>
 
               {/* ── Image Upload (optional) ───────────────────────────── */}
-              <Text style={styles.detailLabel}>Mosque Image</Text>
-              <TouchableOpacity
-                style={styles.imageUploadArea}
-                onPress={async () => {
-                  setAddImageUploading(true);
-                  setAddImageError(null);
-                  setAddImageSuccess(null);
-                  const res = await pickAndUploadImage();
-                  if (res.url) {
-                    setAddImageUrl(res.url);
-                    setAddImageSuccess('Image uploaded successfully.');
-                  } else if (res.error) {
-                    setAddImageError(res.error);
-                  }
-                  setAddImageUploading(false);
-                }}
-                activeOpacity={0.7}
-                disabled={addImageUploading}
-              >
-                {addImageUploading ? (
-                  <View style={styles.imageUploadAreaContent}>
-                    <ActivityIndicator size="large" color={colors.primary} />
-                    <Text style={styles.imageUploadAreaText}>Uploading...</Text>
-                  </View>
-                ) : addImageUrl ? (
-                  <View style={styles.imageUploadAreaContent}>
-                    <Image source={{ uri: addImageUrl }} style={styles.uploadPreviewImage} resizeMode="cover" />
-                    <Text style={styles.imageUploadAreaChangeText}>Tap to change image</Text>
-                  </View>
-                ) : (
-                  <View style={styles.imageUploadAreaContent}>
-                    <Camera size={32} color={colors.primary} />
-                    <Text style={styles.imageUploadAreaTitle}>Tap to upload mosque image</Text>
-                    <Text style={styles.imageUploadAreaHint}>JPEG, PNG · Optional</Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-              {addImageError ? (
-                <Text style={styles.adminErrorText}>✕ {addImageError}</Text>
-              ) : addImageSuccess ? (
-                <Text style={styles.adminVerifiedText}>✓ {addImageSuccess}</Text>
+              <MosqueImagePicker
+                label="Mosque Image (Optional)"
+                previewUri={addPendingImage?.uri || null}
+                aspectRatio={addPreviewAspectRatio}
+                onAspectRatioChange={setAddPreviewAspectRatio}
+                picking={addPickingImage}
+                saving={addSaving}
+                error={addImageError}
+                onPick={() => handlePickImage('add')}
+                onRemove={() => handleRemoveImage('add')}
+              />
+
+              {addSaving && addSaveProgressText ? (
+                <View style={styles.saveProgressBanner}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.saveProgressText}>{addSaveProgressText}</Text>
+                </View>
               ) : null}
-
-
 
               {/* ── Action Buttons ────────────────────────────────────── */}
               <View style={styles.detailActions}>
                 <TouchableOpacity
                   style={[styles.detailActionBtn, styles.modalBtnCancel]}
                   onPress={closeAddModal}
+                  disabled={addSaving}
                 >
                   <Text style={[styles.modalBtnTextStyle, { color: colors.light.text }]}>Cancel</Text>
                 </TouchableOpacity>
@@ -1375,6 +1428,98 @@ const MosqueCard: React.FC<MosqueCardProps> = React.memo(({ item, distanceText, 
     </TouchableOpacity>
   );
 });
+
+// ─── Shared Mosque Image Picker ──────────────────────────────────────────────
+
+interface MosqueImagePickerProps {
+  label: string;
+  previewUri: string | null;
+  aspectRatio: number;
+  onAspectRatioChange: (ratio: number) => void;
+  picking: boolean;
+  saving: boolean;
+  error: string | null;
+  onPick: () => void;
+  onRemove: () => void;
+}
+
+const MosqueImagePicker: React.FC<MosqueImagePickerProps> = ({
+  label,
+  previewUri,
+  aspectRatio,
+  onAspectRatioChange,
+  picking,
+  saving,
+  error,
+  onPick,
+  onRemove,
+}) => (
+  <>
+    <Text style={styles.detailLabel}>{label}</Text>
+    {previewUri ? (
+      <View style={styles.imagePreviewWrapper}>
+        <Image
+          source={{ uri: previewUri }}
+          style={[styles.imagePreview, { aspectRatio }]}
+          resizeMode="contain"
+          onLoad={(e) => {
+            const src = e?.nativeEvent?.source;
+            if (src?.width && src?.height && src.height > 0) {
+              onAspectRatioChange(src.width / src.height);
+            }
+          }}
+        />
+        <View style={styles.imagePreviewActions}>
+          <TouchableOpacity
+            style={styles.imageActionBtn}
+            onPress={onPick}
+            activeOpacity={0.75}
+            disabled={saving || picking}
+          >
+            {picking ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : (
+              <>
+                <RefreshCw size={14} color={colors.primary} />
+                <Text style={styles.imageActionBtnText}>Replace</Text>
+              </>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.imageActionBtn, styles.imageRemoveBtn]}
+            onPress={onRemove}
+            activeOpacity={0.75}
+            disabled={saving || picking}
+          >
+            <Trash2 size={14} color={colors.danger} />
+            <Text style={styles.imageRemoveBtnText}>Remove</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    ) : (
+      <TouchableOpacity
+        style={styles.imageUploadArea}
+        onPress={onPick}
+        activeOpacity={0.75}
+        disabled={saving || picking}
+      >
+        {picking ? (
+          <View style={styles.imageUploadAreaContent}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={styles.imageUploadAreaHint}>Opening gallery...</Text>
+          </View>
+        ) : (
+          <View style={styles.imageUploadAreaContent}>
+            <Camera size={26} color={colors.primary} />
+            <Text style={styles.imageUploadAreaTitle}>Tap to attach mosque image</Text>
+            <Text style={styles.imageUploadAreaHint}>JPEG, PNG, WebP • Max 5 MB</Text>
+          </View>
+        )}
+      </TouchableOpacity>
+    )}
+    {error ? <Text style={styles.imageErrorText}>✕ {error}</Text> : null}
+  </>
+);
 
 // ─── Detail Field ────────────────────────────────────────────────────────────
 
@@ -1815,26 +1960,27 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  // Image upload area (clickable)
+  // Image Picker & Preview
   imageUploadArea: {
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: colors.light.inputBorder,
     borderStyle: 'dashed',
-    borderRadius: spacing.borderRadiusLg,
-    padding: spacing.lg,
+    borderRadius: spacing.borderRadiusMd,
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(246, 139, 53, 0.04)',
-    minHeight: 140,
+    backgroundColor: 'rgba(15, 107, 115, 0.03)',
+    marginTop: spacing.xs,
     marginBottom: spacing.md,
   },
   imageUploadAreaContent: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
+    gap: 6,
   },
   imageUploadAreaTitle: {
-    fontSize: typography.sizes.base,
+    fontSize: typography.sizes.sm,
     fontWeight: '600',
     color: colors.primary,
     textAlign: 'center',
@@ -1844,21 +1990,75 @@ const styles = StyleSheet.create({
     color: colors.light.textMuted,
     textAlign: 'center',
   },
-  imageUploadAreaText: {
-    fontSize: typography.sizes.sm,
-    color: colors.light.textMuted,
-    textAlign: 'center',
-  },
-  imageUploadAreaChangeText: {
-    fontSize: typography.sizes.xs,
-    color: colors.primary,
-    textAlign: 'center',
+  imagePreviewWrapper: {
     marginTop: spacing.xs,
-  },
-  uploadPreviewImage: {
-    width: '100%',
-    height: 120,
+    marginBottom: spacing.md,
     borderRadius: spacing.borderRadiusMd,
+    borderWidth: 1,
+    borderColor: colors.light.border,
+    overflow: 'hidden',
+    backgroundColor: '#F8FAFC',
+  },
+  imagePreview: {
+    width: '100%',
+    backgroundColor: '#EEF6F8',
+  },
+  imagePreviewActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    padding: spacing.sm,
+    backgroundColor: colors.light.surface,
+    borderTopWidth: 1,
+    borderTopColor: colors.light.border,
+  },
+  imageActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    borderRadius: spacing.borderRadiusSm,
+    backgroundColor: 'rgba(15, 107, 115, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(15, 107, 115, 0.25)',
+  },
+  imageActionBtnText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  imageRemoveBtn: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  imageRemoveBtnText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '700',
+    color: colors.danger,
+  },
+  imageErrorText: {
+    fontSize: typography.sizes.xs,
+    color: colors.danger,
+    fontWeight: '600',
+    marginTop: -spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  saveProgressBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: spacing.borderRadiusSm,
+    backgroundColor: 'rgba(15, 107, 115, 0.08)',
+    marginBottom: spacing.sm,
+  },
+  saveProgressText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: '600',
+    color: colors.primary,
   },
 
   // Image upload row (for edit modal)

@@ -1,6 +1,8 @@
 import { Buffer } from "buffer";
+import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import { supabase } from "../lib/supabase";
+import { MAX_ANNOUNCEMENT_IMAGE_SIZE_BYTES } from "./announcementImageService";
 
 export interface MosqueRow {
   id: string;
@@ -196,6 +198,81 @@ export const mosqueService = {
     } catch (err: any) {
       console.error("Upload failed:", err?.message ?? err);
       throw err;
+    }
+  },
+
+  /**
+   * Uploads a validated image asset to mosque-images with size/type enforcement.
+   */
+  async uploadMosqueImageAsset(asset: {
+    uri: string;
+    mimeType?: string;
+    file?: File;
+  }): Promise<string> {
+    const normalizedMime = (asset.mimeType || "image/jpeg").toLowerCase();
+    const extension =
+      normalizedMime === "image/png"
+        ? "png"
+        : normalizedMime === "image/webp"
+          ? "webp"
+          : "jpg";
+    const contentType = `image/${extension === "jpg" ? "jpeg" : extension}`;
+    const fileName = `mosque_${Date.now()}_${Math.random().toString(36).substring(2, 8)}.${extension}`;
+
+    let payload: Uint8Array | ArrayBuffer;
+    const webFile = asset.file as (File & { arrayBuffer?: () => Promise<ArrayBuffer> }) | undefined;
+    if (webFile && typeof webFile.arrayBuffer === "function") {
+      payload = await webFile.arrayBuffer();
+    } else if (Platform.OS === "web") {
+      const response = await fetch(asset.uri);
+      payload = await response.arrayBuffer();
+    } else {
+      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+        encoding: "base64",
+      });
+      payload = Buffer.from(base64, "base64");
+    }
+
+    if (payload.byteLength === 0) {
+      throw new Error("Selected image file is empty.");
+    }
+    if (payload.byteLength > MAX_ANNOUNCEMENT_IMAGE_SIZE_BYTES) {
+      throw new Error("Image size exceeds the 5 MB limit. Please select a smaller image.");
+    }
+
+    const { data, error } = await supabase.storage
+      .from("mosque-images")
+      .upload(fileName, payload, {
+        contentType,
+        upsert: false,
+      });
+
+    if (error) {
+      console.error("Error uploading image:", error);
+      throw error;
+    }
+
+    const { data: publicUrlData } = supabase.storage
+      .from("mosque-images")
+      .getPublicUrl(data.path);
+
+    return publicUrlData.publicUrl;
+  },
+
+  /**
+   * Removes an image from the mosque-images bucket given its public URL.
+   */
+  async deleteMosqueImageByUrl(publicUrl?: string | null): Promise<void> {
+    if (!publicUrl || !publicUrl.includes("/mosque-images/")) return;
+    const objectPath = publicUrl.split("/mosque-images/").pop()?.split("?")[0];
+    if (!objectPath) return;
+
+    const { error } = await supabase.storage
+      .from("mosque-images")
+      .remove([objectPath]);
+
+    if (error) {
+      console.warn("[mosqueService] Failed to delete storage image:", error.message);
     }
   },
 
